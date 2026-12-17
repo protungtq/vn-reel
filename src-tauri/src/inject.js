@@ -3,6 +3,11 @@
 // selector trượt thì trang vẫn chạy bình thường, không vỡ.
 // Facebook đổi giao diện thì sửa file này (xem README).
 (function () {
+  // Wry tiêm initialization script vào MỌI frame (setOf("*")), kể cả
+  // iframe captcha của Meta: không chặn là nút quà/nút gộp/stamp mọc
+  // ngay trong khung captcha, CSS mobile nhuộm đen iframe, captcha
+  // trắng/trống (ảnh máy thật login5 17/12). Chỉ chạy ở frame chính.
+  try { if (window.top !== window.self) return; } catch (e) { return; }
   if (window.__vnReel) return;
   window.__vnReel = true;
 
@@ -31,14 +36,14 @@
     : 'https://www.facebook.com/reel/';
   // Đăng nhập mobile đi thẳng trang login touch trong WebView, không
   // qua nút/deep-link của Facebook (tường đăng nhập bấm không ăn).
-  var LOGIN_URL = 'https://m.facebook.com/login/?next=%2Freel%2F';
+  var LOGIN_URL = 'https://www.facebook.com/login/?next=%2Freel%2F';
   // Chẩn đoán nhìn thấy được (bố test máy thật 17/12: bấm Đăng nhập
   // không ăn mà không biết handler có chạy/đúng bản mới không): stamp
   // nhỏ góc dưới trái hiện phiên bản + mốc build + đường dẫn hiện tại,
   // toast khi bấm Đăng nhập. Đổi stamp mỗi lượt sửa đăng nhập.
-  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2100-login5';
+  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2125-login6';
   function ensureBuildStamp() {
-    if (!IS_MOBILE || !document.body) return;
+    if (!IS_MOBILE || !document.body || isAuthPath()) return;
     var el = document.getElementById('vn-reel-stamp');
     if (!el) {
       el = document.createElement('div');
@@ -338,6 +343,14 @@
   var CSS = COMMON_CSS.concat(IS_MOBILE ? MOBILE_CSS : DESKTOP_CSS).join('\n');
 
   function ensureStyle() {
+    // Trang auth/xác thực: gỡ cả CSS của app (nền đen/100dvh mobile
+    // ép layout trang login/captcha) — để Facebook tự hiển thị sạch.
+    if (IS_MOBILE && isAuthPath()) {
+      var old = document.getElementById('vn-reel-style');
+      if (old) old.remove();
+      removeAppOverlaysForAuth();
+      return;
+    }
     if (!document.getElementById('vn-reel-style')) {
       var s = document.createElement('style');
       s.id = 'vn-reel-style';
@@ -413,6 +426,7 @@
   };
 
   window.__vnReelToast = function (msg) {
+    if (IS_MOBILE && isAuthPath()) return;
     var t = document.getElementById('vn-reel-toast');
     if (!t) {
       t = document.createElement('div');
@@ -439,7 +453,9 @@
       p.startsWith('/security') || p.startsWith('/identity') ||
       p.startsWith('/confirmemail') || p.startsWith('/confirm') ||
       p.startsWith('/auth') || p.startsWith('/oauth') ||
-      p.startsWith('/dialog/oauth');
+      p.startsWith('/dialog/oauth') ||
+      p.startsWith('/unified/') || p.startsWith('/captcha') ||
+      p.startsWith('/challenge');
   }
   var bouncing = false;
   function guardPath() {
@@ -533,12 +549,14 @@
       p.startsWith('/reg') || p.startsWith('/security') ||
       p.startsWith('/identity') || p.startsWith('/confirmemail') ||
       p.startsWith('/confirm') || p.startsWith('/auth') ||
-      p.startsWith('/oauth') || p.startsWith('/dialog/oauth');
+      p.startsWith('/oauth') || p.startsWith('/dialog/oauth') ||
+      p.startsWith('/unified/') || p.startsWith('/captcha') ||
+      p.startsWith('/challenge');
   }
   function removeAppOverlaysForAuth() {
     document.documentElement.classList.remove('vnreel-login-visible');
     ['vn-reel-login', 'vn-reel-tools', 'vn-reel-donate', 'vn-reel-bookmarks',
-     'vn-reel-safe-top', 'vn-reel-safe-bottom', 'vn-reel-toast'].forEach(function (id) {
+     'vn-reel-safe-top', 'vn-reel-safe-bottom', 'vn-reel-toast', 'vn-reel-stamp'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -1931,9 +1949,9 @@
   }
 
   function tick() {
+    if (IS_MOBILE && isAuthPath()) { removeAppOverlaysForAuth(); return; }
     ensureStyle();
     ensureBuildStamp();
-    if (IS_MOBILE && isAuthPath()) { removeAppOverlaysForAuth(); return; }
     if (IS_MOBILE && handleLoginWall()) { guardPath(); return; }
     ensureButtons();
     updateMuteButton();

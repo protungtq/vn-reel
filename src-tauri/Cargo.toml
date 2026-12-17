@@ -36,3 +36,7 @@ lto = true
 opt-level = "s"
 panic = "abort"
 strip = true
+
+# Bật cookie bên thứ ba cho WebView Android (iframe captcha Meta).
+[target.'cfg(target_os = "android")'.dependencies]
+jni = "0.21"

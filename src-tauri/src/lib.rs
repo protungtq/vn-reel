@@ -33,10 +33,10 @@ const ERROR_PAGE: &str = "data:text/html;charset=utf-8,%3Cbody style='font-famil
 /// Facebook thành công).
 static AUTO_RETRIED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
-/// Đích đăng nhập mobile: m.facebook.com (touch /login/ bấm invoke ok
+/// Đích đăng nhập mobile: www.facebook.com (m.facebook.com vào được login
 /// mà pathname đứng /reel/ trên máy bố 17/12 — nghi Facebook nảy
-/// touch login về reel hoặc guard chặn đường trung gian).
-const LOGIN_URL: &str = "https://m.facebook.com/login/?next=%2Freel%2F";
+/// nhưng kích hoạt checkpoint/captcha khung trắng login5; www đỡ gắt hơn, guard vẫn ân hạn 60 giây).
+const LOGIN_URL: &str = "https://www.facebook.com/login/?next=%2Freel%2F";
 /// Ân hạn sau khi bấm Đăng nhập (epoch giây): chuỗi chuyển hướng của
 /// Facebook có thể qua đường trung gian ngoài whitelist (/home.php,
 /// /l.php...) — guard native chặn + kéo về Reels ngay là login chết
@@ -611,6 +611,9 @@ fn facebook_path_allowed(path: &str) -> bool {
         || path.starts_with("/auth")
         || path.starts_with("/oauth")
         || path.starts_with("/dialog/oauth")
+        || path.starts_with("/unified/")
+        || path.starts_with("/captcha")
+        || path.starts_with("/challenge")
         || path == "/"
 }
 
@@ -628,7 +631,74 @@ fn open_external_url(app: tauri::AppHandle, url: String) {
     });
 }
 
-/// Điều hướng WebView sang trang login touch TRÊN MAIN THREAD.
+/// Bật cookie bên thứ ba cho WebView Android: mặc định Android
+/// (target >= Lollipop) CHẶN cookie bên thứ ba, iframe captcha của
+/// Meta (khác origin với trang login) không đặt/đọc được cookie nên
+/// khung xác thực trắng/trống (login5 17/12). Wry không tự bật
+/// (RustWebView.kt chỉ bật JS/DOM storage), nên gọi CookieManager
+/// qua JNI handle của Tauri trên thread WebView. Kèm
+/// setSupportMultipleWindows cho luồng xác thực mở cửa sổ con.
+#[cfg(target_os = "android")]
+fn enable_android_third_party_cookies(window: &WebviewWindow) {
+    let _ = window.with_webview(|platform| {
+        platform.jni_handle().exec(|env, _activity, webview| {
+            if webview.is_null() {
+                return;
+            }
+            if let Ok(cm_class) = env.find_class("android/webkit/CookieManager") {
+                if let Ok(cm) = env
+                    .call_static_method(
+                        cm_class,
+                        "getInstance",
+                        "()Landroid/webkit/CookieManager;",
+                        &[],
+                    )
+                    .and_then(|v| v.l())
+                {
+                    let _ = env.call_method(
+                        &cm,
+                        "setAcceptCookie",
+                        "(Z)V",
+                        &[jni::objects::JValue::Bool(1)],
+                    );
+                    let _ = env.call_method(
+                        &cm,
+                        "setAcceptThirdPartyCookies",
+                        "(Landroid/webkit/WebView;Z)V",
+                        &[
+                            jni::objects::JValue::Object(webview),
+                            jni::objects::JValue::Bool(1),
+                        ],
+                    );
+                }
+            }
+            if let Ok(settings) = env
+                .call_method(
+                    webview,
+                    "getSettings",
+                    "()Landroid/webkit/WebSettings;",
+                    &[],
+                )
+                .and_then(|v| v.l())
+            {
+                let _ = env.call_method(
+                    &settings,
+                    "setSupportMultipleWindows",
+                    "(Z)V",
+                    &[jni::objects::JValue::Bool(1)],
+                );
+                let _ = env.call_method(
+                    &settings,
+                    "setJavaScriptCanOpenWindowsAutomatically",
+                    "(Z)V",
+                    &[jni::objects::JValue::Bool(1)],
+                );
+            }
+        });
+    });
+}
+
+/// Điều hướng WebView sang trang login TRÊN MAIN THREAD.
 /// login2 gọi window.navigate() từ thread phụ trong callback
 /// on_navigation và chết lặng trên Android (toast hiện, pathname
 /// đứng /reel/ trên máy bố 17/12) — Android WebView chỉ nhận lệnh
@@ -653,8 +723,8 @@ fn navigate_to_login(app: &tauri::AppHandle) -> Result<(), String> {
         match app2.get_webview_window("main") {
             Some(window) => match LOGIN_URL.parse() {
                 Ok(url) => match window.navigate(url) {
-                    Ok(()) => report(&window, "navigate m-login ok".to_string()),
-                    Err(e) => report(&window, format!("navigate m-login lỗi: {e}")),
+                    Ok(()) => report(&window, "navigate www-login ok".to_string()),
+                    Err(e) => report(&window, format!("navigate www-login lỗi: {e}")),
                 },
                 Err(e) => report(&window, format!("URL login không hợp lệ: {e}")),
             },
@@ -1493,7 +1563,7 @@ pub fn run() {
             #[cfg(mobile)]
             {
                 window_builder = window_builder.user_agent(
-                    "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
+                    "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Mobile Safari/537.36",
                 );
             }
             #[cfg(desktop)]
@@ -1506,10 +1576,12 @@ pub fn run() {
                     // thật (bố báo app "refused to connect" trong khi
                     // Edge/Chrome vào bình thường, 17/12).
                     .user_agent(
-                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/159.0.0.0 Safari/537.36",
                     );
             }
             let window = window_builder.build()?;
+            #[cfg(target_os = "android")]
+            enable_android_third_party_cookies(&window);
 
             #[cfg(desktop)]
             if let Ok(inner) = window.inner_size() {
