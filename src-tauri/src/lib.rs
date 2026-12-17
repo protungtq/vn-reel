@@ -57,7 +57,7 @@ fn nav_log_push(app: &tauri::AppHandle, entry: String) {
     };
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(&format!(
-            "window.__vnReelNavLog = {joined:?}; var e=document.getElementById('vn-reel-stamp'); if(e && !e.textContent.includes('nav:')) e.textContent += ' · nav: ' + window.__vnReelNavLog;"
+            "window.__vnReelNavLog = {joined:?};"
         ));
     }
 }
@@ -614,7 +614,42 @@ fn facebook_path_allowed(path: &str) -> bool {
         || path.starts_with("/unified/")
         || path.starts_with("/captcha")
         || path.starts_with("/challenge")
-        || path == "/"
+}
+
+/// Đường trang chủ/feed/profile đã biết: không hưởng ân hạn auth,
+/// thấy là kéo về Reels (đăng nhập xong Facebook đáp về '/' và lịch
+/// sử back còn trang chủ — login6 vuốt back nhảy trang chủ ở luôn
+/// vì '/' từng nằm trong whitelist).
+fn facebook_known_non_reel_path(path: &str) -> bool {
+    path == "/"
+        || path == "/home.php"
+        || path == "/profile.php"
+        || path.starts_with("/watch")
+        || path.starts_with("/groups")
+        || path.starts_with("/friends")
+        || path.starts_with("/marketplace")
+        || path.starts_with("/notifications")
+        || path.starts_with("/messages")
+        || path.starts_with("/bookmarks")
+        || path.starts_with("/pages")
+        || path.starts_with("/events")
+        || path.starts_with("/gaming")
+        || path == "/me"
+        || path.starts_with("/me/")
+}
+
+/// Đã thấy trang auth trong lượt đăng nhập này chưa: đáp Reels sau
+/// đó thì xóa ân hạn để guard siết chặt ngay.
+static LOGIN_AUTH_SEEN: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+fn note_facebook_path(path: &str) {
+    if facebook_path_allowed(path) && !path.starts_with("/reel") {
+        LOGIN_AUTH_SEEN.store(true, std::sync::atomic::Ordering::SeqCst);
+    } else if path.starts_with("/reel")
+        && LOGIN_AUTH_SEEN.swap(false, std::sync::atomic::Ordering::SeqCst)
+    {
+        LOGIN_GRACE_UNTIL.store(0, std::sync::atomic::Ordering::SeqCst);
+    }
 }
 
 /// Mở URL ngoài bằng trình duyệt hệ thống (Android intent qua opener
@@ -717,7 +752,7 @@ fn navigate_to_login(app: &tauri::AppHandle) -> Result<(), String> {
         let report = |window: &WebviewWindow, msg: String| {
             eprintln!("[VN Reel] {msg}");
             let _ = window.eval(&format!(
-                "window.__vnReelLoginNav = {msg:?}; var e=document.getElementById('vn-reel-stamp'); if(e) e.textContent += ' · ' + window.__vnReelLoginNav;"
+                "window.__vnReelLoginNav = {msg:?};"
             ));
         };
         match app2.get_webview_window("main") {
@@ -923,7 +958,10 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
         return false;
     }
     nav_log_push(app, format!("{host}{}", url.path()));
-    if facebook_path_allowed(url.path()) || login_grace_active() {
+    note_facebook_path(url.path());
+    if facebook_path_allowed(url.path())
+        || (login_grace_active() && !facebook_known_non_reel_path(url.path()))
+    {
         return true;
     }
     if let Some(window) = app.get_webview_window("main") {
@@ -1538,6 +1576,12 @@ pub fn run() {
                 if host == "facebook.com" || host.ends_with(".facebook.com") {
                     AUTO_RETRIED.store(false, std::sync::atomic::Ordering::SeqCst);
                     nav_log_push(window.app_handle(), format!("loaded {host}{}", url.path()));
+                    note_facebook_path(url.path());
+                    if facebook_known_non_reel_path(url.path()) {
+                        if let Ok(reels) = REELS_URL.parse() {
+                            let _ = window.navigate(reels);
+                        }
+                    }
                     return;
                 }
                 // Trang lỗi kết nối của WebView (chrome-error://…):

@@ -41,24 +41,12 @@
   // không ăn mà không biết handler có chạy/đúng bản mới không): stamp
   // nhỏ góc dưới trái hiện phiên bản + mốc build + đường dẫn hiện tại,
   // toast khi bấm Đăng nhập. Đổi stamp mỗi lượt sửa đăng nhập.
-  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2125-login6';
+  // Stamp chẩn đoán login đã gỡ khỏi bản phát hành (login6 xong việc):
+  // không hiện mốc build/nav log trên màn hình nữa. Hàm giữ tên để các
+  // chỗ gọi cũ thành no-op và dọn phần tử stamp nếu còn sót.
   function ensureBuildStamp() {
-    if (!IS_MOBILE || !document.body || isAuthPath()) return;
     var el = document.getElementById('vn-reel-stamp');
-    if (!el) {
-      el = document.createElement('div');
-      el.id = 'vn-reel-stamp';
-      el.style.cssText = 'position:fixed;left:8px;bottom:calc(var(--vnreel-safe-bottom, 0px) + 6px);' +
-        'z-index:2147483647;background:rgba(0,0,0,.55);color:rgba(255,255,255,.85);' +
-        'padding:2px 7px;border-radius:6px;font:10px system-ui,sans-serif;' +
-        'pointer-events:none;white-space:normal;word-break:break-word;max-width:calc(100vw - 16px);line-height:1.35;';
-      document.body.appendChild(el);
-    }
-    el.textContent = BUILD_STAMP + ' · ' + location.pathname +
-      (loginState ? ' · login: ' + loginState : '') +
-      (window.__vnReelLoginNav ? ' · ' + window.__vnReelLoginNav : '') +
-      (window.__vnReelNavLog ? ' · nav: ' + window.__vnReelNavLog : '') +
-      (loginTrace ? ' · paths: ' + loginTrace : '');
+    if (el) el.remove();
   }
   // Mở đăng nhập (login3): cầu vn-reel.invalid/login chết lặng trên
   // máy thật (toast hiện, pathname đứng /reel/) — nhiều khả năng
@@ -446,7 +434,7 @@
   // Chỉ ở lại Reels + trang đăng nhập/bảo mật. Bấm tên/avatar người đăng
   // hay bất kỳ link trang cá nhân/Page nào cũng bị chặn, không nhảy đi.
   function pathAllowed(p) {
-    return p === '/' || p.startsWith('/reel') || p.startsWith('/login') ||
+    return p.startsWith('/reel') || p.startsWith('/login') ||
       p.startsWith('/checkpoint') || p.startsWith('/two_step_verification') ||
       p.startsWith('/two-factor') || p.startsWith('/twofactor') ||
       p.startsWith('/recover') || p.startsWith('/reg') ||
@@ -457,9 +445,49 @@
       p.startsWith('/unified/') || p.startsWith('/captcha') ||
       p.startsWith('/challenge');
   }
+  // Đường trang chủ/feed/profile đã biết: đăng nhập xong Facebook hay
+  // đáp về '/' và lịch sử back còn nguyên trang chủ — các đường này
+  // KHÔNG được ân hạn auth, thấy là kéo về Reels ngay (login6: login
+  // xong vuốt back nhảy trang chủ rồi ở luôn vì '/' từng nằm trong
+  // whitelist). Profile dạng /<username> không liệt kê hết được nên
+  // dựa thêm vào việc xóa ân hạn khi đã đáp Reels (dưới) + tick quét.
+  function isKnownNonReelPath(p) {
+    return p === '/' || p === '/home.php' || p === '/profile.php' ||
+      p.startsWith('/watch') || p.startsWith('/groups') ||
+      p.startsWith('/friends') || p.startsWith('/marketplace') ||
+      p.startsWith('/notifications') || p.startsWith('/messages') ||
+      p.startsWith('/bookmarks') || p.startsWith('/pages') ||
+      p.startsWith('/events') || p.startsWith('/gaming') ||
+      p === '/me' || p.startsWith('/me/');
+  }
+  function clearLoginGrace() {
+    try {
+      sessionStorage.removeItem('vnreel-login-at');
+      sessionStorage.removeItem('vnreel-login-auth-seen');
+    } catch (e) {}
+  }
   var bouncing = false;
   function guardPath() {
-    if (bouncing || pathAllowed(location.pathname) || loginGraceActive()) return;
+    var p = location.pathname;
+    if (isAuthPath()) {
+      // Đã vào luồng auth thật: ghi dấu để khi đáp Reels thì xóa ân
+      // hạn, từ đó guard siết chặt ngay, back không lọt trang chủ.
+      if (loginGraceActive()) {
+        try { sessionStorage.setItem('vnreel-login-auth-seen', '1'); } catch (e) {}
+      }
+      return;
+    }
+    if (p.startsWith('/reel')) {
+      var authSeen = false;
+      try { authSeen = sessionStorage.getItem('vnreel-login-auth-seen') === '1'; } catch (e) {}
+      if (authSeen) clearLoginGrace();
+      return;
+    }
+    if (bouncing) return;
+    // Ân hạn auth chỉ cho qua đường trung gian lạ của chuỗi chuyển
+    // hướng đăng nhập; trang chủ/feed/profile đã biết thì kéo về
+    // Reels bất kể ân hạn.
+    if (loginGraceActive() && !isKnownNonReelPath(p)) return;
     bouncing = true;
     location.replace(REELS_HOME);
   }
@@ -471,7 +499,7 @@
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
     var host = u.hostname;
     if (host !== 'facebook.com' && !host.endsWith('.facebook.com')) return;
-    if (pathAllowed(u.pathname) || loginGraceActive()) return;
+    if (pathAllowed(u.pathname) || (loginGraceActive() && isAuthPath())) return;
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
@@ -484,9 +512,33 @@
       return r;
     };
   });
-  window.addEventListener('popstate', function () { setTimeout(guardPath, 0); });
+  // Back hệ thống/vuốt cạnh Android đi theo lịch sử WebView: sau
+  // đăng nhập lịch sử còn trang chủ/login nên back là nhảy về đó.
+  // Mobile ở Reels thì gài một sentinel cùng URL: back chạm sentinel
+  // (popstate) thay vì rời Reels, ta gài lại và ở yên. Back từ trang
+  // lạ (trang chủ/feed/profile) do guardPath kéo về Reels.
+  var backSentinelArmed = false;
+  function armBackSentinel() {
+    if (!IS_MOBILE || backSentinelArmed) return;
+    if (!location.pathname.startsWith('/reel')) return;
+    backSentinelArmed = true;
+    try { history.pushState({ vnReelSentinel: true }, '', location.href); } catch (e) {}
+  }
+  window.addEventListener('popstate', function () {
+    backSentinelArmed = false;
+    if (IS_MOBILE && location.pathname.startsWith('/reel')) {
+      var panel = document.getElementById('vn-reel-bookmarks');
+      if (panel) { closeBookmarks(); armBackSentinel(); return; }
+      armBackSentinel();
+      return;
+    }
+    setTimeout(guardPath, 0);
+  });
 
   function goBack() {
+    // Mobile đang ở Reels: ở yên, không history.back() về trang
+    // chủ/login trong lịch sử sau đăng nhập.
+    if (IS_MOBILE && location.pathname.startsWith('/reel')) return;
     if (history.length > 1) { history.back(); setTimeout(guardPath, 300); }
     else location.href = REELS_HOME;
   }
@@ -1957,6 +2009,7 @@
     updateMuteButton();
     scanVideos();
     guardPath();
+    armBackSentinel();
     if (IS_MOBILE) { hideMobileChrome(); markMobileOverlays(); trimOffscreenVideos(); return; }
     cleanupColumns();
     if (settings.hideDescription) markDescriptions();
