@@ -12,6 +12,9 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
   hoặc Ctrl+O — đổi qua lại ngang 1280×720 ↔ dọc 480×860, giữ tâm cửa sổ.
 - **Toàn màn hình**: nút nổi ⛶, menu Xem → Toàn màn hình, F hoặc F11;
   thoát bằng Esc/F11. Video dọc căn giữa nền đen, không méo hình.
+- **Quay lại / Về Reels**: nút nổi ← và ⌂ góc dưới phải, menu Xem →
+  Quay lại / Về Reels, hoặc Alt+← / Alt+Home. Bấm tên/avatar người đăng
+  không còn nhảy sang trang cá nhân.
 - Phím tắt khác: ↑/↓ hoặc J/K chuyển video · Space tạm dừng/phát · M tắt
   tiếng · R tải lại · Ctrl+T luôn nổi trên cùng.
 - Link ngoài Facebook mở bằng trình duyệt hệ thống.

@@ -112,14 +112,24 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
     if facebook_path_allowed(url.path()) {
         return true;
     }
-    // Trong Facebook nhưng ngoài /reel/: kéo về Reels.
+    // Trong Facebook nhưng ngoài danh sách cho phép (trang cá nhân, /watch,
+    // /groups, feed...): hủy điều hướng, kéo về Reels. Kiểm tra pathname
+    // hiện tại trong JS để không reload vòng lặp khi đang ở /reel/.
     if let Some(window) = app.get_webview_window("main") {
-        let _ = window.eval(&format!("location.replace({REELS_URL:?})"));
+        let _ = window.eval(&format!(
+            "if (!location.pathname.startsWith('/reel')) location.replace({REELS_URL:?})"
+        ));
     }
     false
 }
 
 fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
+    let back = MenuItemBuilder::with_id("back", "Quay lại")
+        .accelerator("Alt+Left")
+        .build(app)?;
+    let home = MenuItemBuilder::with_id("home", "Về Reels")
+        .accelerator("Alt+Home")
+        .build(app)?;
     let reload = MenuItemBuilder::with_id("reload", "Tải lại")
         .accelerator("CmdOrCtrl+R")
         .build(app)?;
@@ -138,7 +148,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .build(app)?;
 
     let view = SubmenuBuilder::new(app, "Xem")
-        .items(&[&reload, &rotate, &fullscreen, &on_top])
+        .items(&[&back, &home, &reload, &rotate, &fullscreen, &on_top])
         .build()?;
     let help = SubmenuBuilder::new(app, "Trợ giúp").item(&about).build()?;
     let app_menu = SubmenuBuilder::new(app, APP_NAME).item(&quit).build()?;
@@ -192,6 +202,18 @@ fn main() {
             Ok(())
         })
         .on_menu_event(|app, event| match event.id().as_ref() {
+            "back" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.eval(&format!(
+                        "if (history.length > 1) history.back(); else location.replace({REELS_URL:?})"
+                    ));
+                }
+            }
+            "home" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.eval(&format!("location.replace({REELS_URL:?})"));
+                }
+            }
             "reload" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.eval("location.reload()");

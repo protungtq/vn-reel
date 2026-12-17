@@ -31,10 +31,58 @@
     (document.head || document.documentElement).appendChild(s);
   }
 
+  // Chỉ ở lại Reels + trang đăng nhập/bảo mật. Bấm tên/avatar người đăng
+  // hay bất kỳ link trang cá nhân/Page nào cũng bị chặn, không nhảy đi.
+  function pathAllowed(p) {
+    return p === '/' || p.startsWith('/reel') || p.startsWith('/login') ||
+      p.startsWith('/checkpoint') || p.startsWith('/two_step_verification') ||
+      p.startsWith('/recover') || p.startsWith('/reg');
+  }
+  var bouncing = false;
+  function guardPath() {
+    if (bouncing || pathAllowed(location.pathname)) return;
+    bouncing = true;
+    location.replace('https://www.facebook.com/reel/');
+  }
+  // Chặn click link Facebook ngoài danh sách cho phép (trang cá nhân,
+  // /profile.php, /people/, /watch, /groups, feed...).
+  document.addEventListener('click', function (e) {
+    var a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+    if (!a) return;
+    var u;
+    try { u = new URL(a.href, location.href); } catch (err) { return; }
+    if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
+    var host = u.hostname;
+    if (host !== 'facebook.com' && !host.endsWith('.facebook.com')) return; // link ngoài: Rust mở trình duyệt hệ thống
+    if (pathAllowed(u.pathname)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    e.stopImmediatePropagation();
+  }, true);
+  // Facebook chuyển trang kiểu SPA (pushState) không qua on_navigation của
+  // Rust nên phải gác ở đây: lạc khỏi /reel/ là kéo về ngay.
+  ['pushState', 'replaceState'].forEach(function (m) {
+    var orig = history[m];
+    history[m] = function () {
+      var r = orig.apply(this, arguments);
+      setTimeout(guardPath, 0);
+      return r;
+    };
+  });
+  window.addEventListener('popstate', function () { setTimeout(guardPath, 0); });
+  setInterval(guardPath, 700);
+
+  function goBack() {
+    if (history.length > 1) { history.back(); setTimeout(guardPath, 300); }
+    else location.href = 'https://www.facebook.com/reel/';
+  }
+  function goHome() { location.href = 'https://www.facebook.com/reel/'; }
+
   // Facebook render lại liên tục (SPA) nên duy trì style bằng observer.
   function watch() {
     ensureStyle();
     ensureButtons();
+    guardPath();
     try {
       new MutationObserver(function () { ensureStyle(); ensureButtons(); })
         .observe(document.documentElement, { childList: true, subtree: false });
@@ -52,7 +100,11 @@
     location.href = 'https://vn-reel.invalid/' + action;
   }
   function ensureButtons() {
-    if (!location.pathname.startsWith('/reel')) return;
+    // Hiện nút ở mọi trang Facebook (trừ đăng nhập/bảo mật) để lỡ lạc
+    // sang trang cá nhân vẫn có đường Back/Home thoát ra.
+    if (location.pathname.startsWith('/login') ||
+        location.pathname.startsWith('/checkpoint') ||
+        location.pathname.startsWith('/two_step_verification')) return;
     if (document.getElementById('vn-reel-tools')) return;
     if (!document.body) return;
     var box = document.createElement('div');
@@ -61,15 +113,18 @@
       'display:flex;gap:8px;opacity:.35;transition:opacity .2s;';
     box.onmouseenter = function () { box.style.opacity = '1'; };
     box.onmouseleave = function () { box.style.opacity = '.35'; };
-    [['\u27F3', 'Xoay ngang/dọc (Ctrl+O)', 'rotate'],
-     ['\u26F6', 'Toàn màn hình (F / F11)', 'fullscreen']].forEach(function (cfg) {
+    [['\u2190', 'Quay lại (Alt+\u2190)', goBack],
+     ['\u2302', 'Về Reels (Alt+Home)', goHome],
+     ['\u27F3', 'Xoay ngang/dọc (Ctrl+O)', function () { control('rotate'); }],
+     ['\u26F6', 'Toàn màn hình (F / F11)', function () { control('fullscreen'); }]]
+    .forEach(function (cfg) {
       var b = document.createElement('button');
       b.textContent = cfg[0];
       b.title = cfg[1];
       b.style.cssText = 'width:44px;height:44px;border-radius:50%;border:0;' +
         'background:rgba(220,38,38,.92);color:#fff;font-size:20px;cursor:pointer;' +
         'box-shadow:0 2px 8px rgba(0,0,0,.45);';
-      b.onclick = function (e) { e.preventDefault(); e.stopPropagation(); control(cfg[2]); };
+      b.onclick = function (e) { e.preventDefault(); e.stopPropagation(); cfg[2](); };
       box.appendChild(b);
     });
     document.body.appendChild(box);
@@ -97,6 +152,8 @@
   document.addEventListener('keydown', function (e) {
     var t = e.target;
     if (t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.isContentEditable)) return;
+    if (e.altKey && e.key === 'ArrowLeft') { e.preventDefault(); goBack(); return; }
+    if (e.altKey && e.key === 'Home') { e.preventDefault(); goHome(); return; }
     if (e.ctrlKey || e.metaKey || e.altKey) return; // Ctrl+T... để menu/Rust xử lý
     var v;
     switch (e.key) {

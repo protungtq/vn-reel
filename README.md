@@ -14,6 +14,9 @@ Not affiliated with Meta.
   window center.
 - **Fullscreen**: floating ⛶ button, View menu, F or F11; exit with
   Esc/F11. Portrait video is centered on black, never distorted.
+- **Back / Reels home**: floating ← and ⌂ buttons, View menu,
+  or Alt+← / Alt+Home. Clicking a creator's name/avatar no longer
+  jumps to their profile.
 - Other shortcuts: ↑/↓ or J/K next/previous video · Space pause/play ·
   M mute · R reload · Ctrl+T always on top.
 - Links outside Facebook open in your system browser.
