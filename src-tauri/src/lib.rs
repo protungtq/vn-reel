@@ -16,10 +16,22 @@ use tauri_plugin_dialog::{DialogExt, MessageDialogButtons};
 use tauri_plugin_opener::OpenerExt;
 
 const APP_NAME: &str = "VN Reel";
+// Android mở thẳng giao diện touch/mobile (khảo sát thật 17/12: feed
+// dọc toàn màn hình, header phủ đầu video, không thanh điều hướng dưới
+// ở route reel); desktop giữ www như cũ.
+#[cfg(mobile)]
+const REELS_URL: &str = "https://touch.facebook.com/reel/";
+#[cfg(not(mobile))]
 const REELS_URL: &str = "https://www.facebook.com/reel/";
 const WEBSITE: &str = "https://so1.asia";
 const DONATE_URL: &str = "https://donate.so1.asia";
 const INJECT_JS: &str = include_str!("inject.js");
+// inject.js cần biết chắc nền tảng: mobile tắt CSS giãn khung desktop
+// (áp lên feed Facebook mobile làm vỡ layout), desktop giữ nguyên.
+#[cfg(mobile)]
+const PLATFORM: &str = "mobile";
+#[cfg(not(mobile))]
+const PLATFORM: &str = "desktop";
 const DISCLAIMER: &str = "Điều khoản miễn trừ trách nhiệm: VN Reel chỉ là công cụ xem/tải video theo yêu cầu của người dùng, không liên kết với Meta. Người dùng tự tải và tự chịu trách nhiệm về bản quyền nội dung cũng như việc tuân thủ điều khoản của Facebook. Chỉ tải video bạn có quyền tải.";
 
 // Khổ cửa sổ: mặc định NGANG kiểu PC; dọc là tùy chọn qua nút Xoay.
@@ -1238,7 +1250,8 @@ pub fn run() {
             let handle = app.handle().clone();
             let nav_handle = handle.clone();
             let init_script = format!(
-                "window.__vnReelSettings = {};\n{}",
+                "window.__vnReelPlatform = '{}';\nwindow.__vnReelSettings = {};\n{}",
+                PLATFORM,
                 settings_js(&settings()),
                 INJECT_JS
             );
