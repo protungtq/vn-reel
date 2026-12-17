@@ -2202,14 +2202,37 @@
     }
     return '';
   }
+  function findVideoIdFromDomAttrs(video) {
+    // m/touch không chắc có React props như Comet www: quét thuộc tính
+    // data-* và HTML của thẻ reel chứa video (giới hạn vài cấp tổ tiên,
+    // chỉ nhận ID trong ngữ cảnh reel/video rõ ràng).
+    var node = video;
+    for (var up = 0; up < 6 && node; up++) {
+      try {
+        var attrs = ['data-video-id', 'data-videoid', 'data-id'];
+        for (var i = 0; i < attrs.length; i++) {
+          var v = node.getAttribute && node.getAttribute(attrs[i]);
+          if (v && /^\d{8,}$/.test(v)) return v;
+        }
+        var html = (node.outerHTML || '').slice(0, 200000);
+        var m = html.match(/\/reel\/(\d{8,})/) ||
+          html.match(/"videoID"\s*:\s*"?(\d{8,})/) ||
+          html.match(/video_id[=:"']+(\d{8,})/);
+        if (m && m[1]) return m[1];
+      } catch (e) { /* bỏ qua */ }
+      node = node.parentElement;
+    }
+    return '';
+  }
   function getVideoId(video) {
     // URL /reel/ trên touch không có ID reel đang xem nên không trông
     // vào location: ưu tiên React props của đúng video, rồi link DOM
-    // chồng lấp khung video, cuối cùng mới tới ID trên URL (desktop
-    // mở thẳng /reel/<id>/).
+    // chồng lấp khung video, thuộc tính/HTML thẻ reel, cuối cùng mới
+    // tới ID trên URL (desktop mở thẳng /reel/<id>/).
     var methods = [
       function () { return findVideoIdFromReact(video); },
       function () { return findVideoIdFromLinks(video); },
+      function () { return findVideoIdFromDomAttrs(video); },
       function () { return extractIdFromUrl(location.href); }
     ];
     for (var i = 0; i < methods.length; i++) {
@@ -2226,6 +2249,32 @@
     try {
       var input = document.querySelector('input[name="fb_dtsg"]');
       if (input && input.value) return input.value;
+    } catch (e) { /* bỏ qua */ }
+    // m/touch không phải Comet: không có require('DTSGInitialData').
+    // Token vẫn nằm trong HTML/script trang dưới vài dạng tên khác.
+    try {
+      var html = document.documentElement.innerHTML;
+      var patterns = [
+        /"DTSGInitialData"\s*,\s*\[\]\s*,\s*\{"token"\s*:\s*"([^"]+)"/,
+        /"DTSGInitData"\s*,\s*\[\]\s*,\s*\{"token"\s*:\s*"([^"]+)"/,
+        /name="fb_dtsg"\s+value="([^"]+)"/,
+        /"fb_dtsg"\s*:\s*"([^"]+)"/,
+        /\{"token"\s*:\s*"(AQ[^"]+)"\s*,\s*"async_get_token"/
+      ];
+      for (var i = 0; i < patterns.length; i++) {
+        var m = html.match(patterns[i]);
+        if (m && m[1]) return m[1];
+      }
+    } catch (e) { /* bỏ qua */ }
+    return '';
+  }
+  function getLsdToken() {
+    try {
+      var input = document.querySelector('input[name="lsd"]');
+      if (input && input.value) return input.value;
+      var m = document.documentElement.innerHTML
+        .match(/"LSD"\s*,\s*\[\]\s*,\s*\{"token"\s*:\s*"([^"]+)"/);
+      if (m && m[1]) return m[1];
     } catch (e) { /* bỏ qua */ }
     return '';
   }
@@ -2257,7 +2306,26 @@
     body.set('variables', JSON.stringify(variables));
     body.set('fb_dtsg', token);
     body.set('server_timestamps', 'true');
-    return fetch(location.origin + '/api/graphql/', {
+    body.set('__a', '1');
+    var lsd = getLsdToken();
+    if (lsd) body.set('lsd', lsd);
+    // doc_id này là query Comet của www: endpoint m/touch có thể từ
+    // chối. Thử origin hiện tại trước (cùng origin, cookie phiên sẵn),
+    // rồi www (khác origin, có thể bị CORS chặn — lỗi thì bỏ qua).
+    var origins = [location.origin];
+    if (location.origin !== 'https://www.facebook.com') {
+      origins.push('https://www.facebook.com');
+    }
+    var attempt = function (idx) {
+      return graphqlAt(origins[idx], body).catch(function (err) {
+        if (idx + 1 < origins.length) return attempt(idx + 1);
+        throw err;
+      });
+    };
+    return attempt(0);
+  }
+  function graphqlAt(origin, body) {
+    return fetch(origin + '/api/graphql/', {
       method: 'POST',
       credentials: 'include',
       headers: { 'content-type': 'application/x-www-form-urlencoded' },
@@ -2303,22 +2371,106 @@
     return '';
   }
 
+  function unescapeFbUrl(url) {
+    return String(url || '')
+      .replace(/\\\//g, '/').replace(/\\u0026/g, '&')
+      .replace(/&amp;/g, '&');
+  }
+  function findPlayableUrlInText(text) {
+    var keys = ['playable_url_quality_hd', 'playable_url',
+      'browser_native_hd_url', 'browser_native_sd_url'];
+    for (var i = 0; i < keys.length; i++) {
+      var re = new RegExp('"' + keys[i] + '"\\s*:\\s*"([^"]+)"');
+      var m = String(text || '').match(re);
+      if (m && m[1]) {
+        var url = unescapeFbUrl(m[1]);
+        if (isHttpUrl(url)) return url;
+      }
+    }
+    return '';
+  }
+  function fetchReelPageUrl(videoId) {
+    // Dự phòng khi GraphQL chết trên m/touch: tải HTML trang reel/watch
+    // bằng cookie phiên sẵn rồi bóc playable_url trong script nhúng.
+    var paths = ['/reel/' + videoId + '/', '/watch/?v=' + videoId];
+    var origins = [location.origin];
+    if (location.origin !== 'https://www.facebook.com') {
+      origins.push('https://www.facebook.com');
+    }
+    var urls = [];
+    origins.forEach(function (o) {
+      paths.forEach(function (p) { urls.push(o + p); });
+    });
+    var attempt = function (idx) {
+      if (idx >= urls.length) return Promise.reject(new Error('no-page-url'));
+      return fetch(urls[idx], { credentials: 'include' })
+        .then(function (r) { return r.text(); })
+        .then(function (text) {
+          var url = findPlayableUrlInText(text);
+          if (isHttpUrl(url)) return url;
+          return attempt(idx + 1);
+        })
+        .catch(function () { return attempt(idx + 1); });
+    };
+    return attempt(0);
+  }
+  function findFbcdnMp4Url() {
+    // Dự phòng cuối: URL mp4 fbcdn player đã tải thật, lộ qua
+    // performance entries hoặc DOM (source/meta/data-src). Bỏ đoạn
+    // DASH .m4s (chỉ là mảnh), ưu tiên file mp4 nguyên vẹn mới nhất.
+    var candidates = [];
+    try {
+      performance.getEntriesByType('resource').forEach(function (e) {
+        if (/fbcdn\.net/i.test(e.name) && /\.mp4(\?|$)/i.test(e.name)) {
+          candidates.push(e.name);
+        }
+      });
+    } catch (e) { /* bỏ qua */ }
+    try {
+      document.querySelectorAll('source[src], meta[property="og:video"], [data-src]')
+        .forEach(function (el) {
+          var u = el.getAttribute('src') || el.getAttribute('content') ||
+            el.getAttribute('data-src') || '';
+          if (/fbcdn\.net/i.test(u) && /\.mp4(\?|$)/i.test(u)) candidates.push(u);
+        });
+    } catch (e) { /* bỏ qua */ }
+    for (var i = candidates.length - 1; i >= 0; i--) {
+      // Gỡ tham số cắt đoạn byte để lấy file đầy đủ nếu có.
+      var clean = candidates[i]
+        .replace(/([?&])(bytestart|byteend)=\d+&?/g, '$1')
+        .replace(/[?&]$/, '');
+      if (isHttpUrl(clean)) return clean;
+    }
+    return '';
+  }
+
   function resolveVideoUrl(video) {
     var currentSrc = video.currentSrc || video.src || '';
     var videoId = getVideoId(video);
-    var tryPlayer = function () {
-      if (isHttpUrl(currentSrc)) return { url: currentSrc, videoId: videoId, source: 'currentSrc' };
-      if (isBlobUrl(currentSrc)) {
-        throw new Error('Player đang dùng blob URL và chưa lấy được URL gốc.');
-      }
-      throw new Error('Không tìm thấy URL tải video.');
+    var friendly = function () {
+      throw new Error('Chưa lấy được link gốc của video này. ' +
+        'Hãy phát lại video vài giây rồi bấm tải lại nhé.');
     };
-    if (!videoId) return Promise.resolve().then(tryPlayer);
+    var tryFallbacks = function () {
+      var fbcdn = findFbcdnMp4Url();
+      if (isHttpUrl(fbcdn)) {
+        return { url: fbcdn, videoId: videoId, source: 'fbcdn' };
+      }
+      if (isHttpUrl(currentSrc)) {
+        return { url: currentSrc, videoId: videoId, source: 'currentSrc' };
+      }
+      return friendly();
+    };
+    if (!videoId) return Promise.resolve().then(tryFallbacks);
     return facebookGraphQL(videoId).then(function (result) {
       var url = findPlayableUrl(result);
       if (isHttpUrl(url)) return { url: url, videoId: videoId, source: 'graphql' };
-      return tryPlayer();
-    }).catch(function () { return tryPlayer(); });
+      throw new Error('graphql-no-url');
+    }).catch(function () {
+      return fetchReelPageUrl(videoId).then(function (url) {
+        return { url: url, videoId: videoId, source: 'page' };
+      }).catch(function () { return tryFallbacks(); });
+    });
   }
 
   function setButtonState(button, state, title) {
