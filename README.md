@@ -32,7 +32,7 @@ Not affiliated with Meta.
   1×, 1.25×, 1.5×, 2×; applies to the current and following videos and
   is remembered.
 - **Capture frame** (View menu, Ctrl+Shift+S): saves a PNG of the current
-  video frame to your Pictures folder. If Facebook blocks reading the
+  video frame to your chosen save folder (Pictures by default). If Facebook blocks reading the
   frame (cross-origin canvas) the app reports the error instead of
   saving a broken image.
 - **Copy current reel link** (View menu, Ctrl+Shift+C).
@@ -46,7 +46,9 @@ Not affiliated with Meta.
   TungLV's **Facebook Media Downloader** userscript: it prefers the **HD**
   rendition via Facebook GraphQL using the app's signed-in session, falls
   back to the player's direct URL, and saves `facebook-video-<id>.mp4`
-  straight to your **Downloads** folder. No yt-dlp, no cookies/passwords
+  straight to your chosen save folder (**Downloads** by default; change it
+  via **View → Thư mục lưu video…**, remembered between runs; downloads
+  run silently with no console window). No yt-dlp, no cookies/passwords
   stored. Note: Facebook may change the GraphQL `doc_id` in the future;
   HD fetching may then stop working until `GRAPHQL_DOC_ID` in
   `src-tauri/src/inject.js` is updated.

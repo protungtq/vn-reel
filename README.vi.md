@@ -31,7 +31,7 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
 - **Tốc độ phát** (menu Xem → Tốc độ phát, phím < >): 0.5×, 0.75×, 1×,
   1.25×, 1.5×, 2×; áp cho video đang xem và video tiếp theo, nhớ lựa chọn.
 - **Chụp khung hình** (menu Xem, Ctrl+Shift+S): lưu PNG khung video đang
-  phát vào thư mục Pictures. Nếu Facebook chặn đọc khung video (canvas
+  phát vào thư mục lưu đã chọn (mặc định Pictures). Nếu Facebook chặn đọc khung video (canvas
   cross-origin) app sẽ báo lỗi rõ thay vì lưu ảnh hỏng.
 - **Copy link reel đang xem** (menu Xem, Ctrl+Shift+C).
 - **Âm thanh**: nút loa 🔇/🔊 trong thanh công cụ nổi góc dưới phải (hoặc
@@ -44,7 +44,9 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
   userscript **Facebook Media Downloader** của TungLV: ưu tiên bản **HD**
   qua GraphQL của Facebook bằng phiên đăng nhập sẵn trong app, không lấy
   được thì fallback URL trực tiếp của player; file
-  `facebook-video-<id>.mp4` tải thẳng về thư mục **Download**. Không dùng
+  `facebook-video-<id>.mp4` tải thẳng về thư mục lưu đã chọn (mặc định
+  **Download**; đổi tại menu **Xem → Thư mục lưu video…**, app nhớ lựa
+  chọn; tải chạy ngầm, không hiện cửa sổ console). Không dùng
   yt-dlp, không lưu cookie/mật khẩu. Lưu ý: Facebook có thể đổi `doc_id`
   GraphQL trong tương lai, khi đó bản HD có thể ngừng lấy được cho tới khi
   cập nhật `GRAPHQL_DOC_ID` trong `src-tauri/src/inject.js`.

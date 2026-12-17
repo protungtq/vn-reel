@@ -17,12 +17,18 @@
     '[role="banner"] { display: none !important; }',
     '[role="navigation"] { display: none !important; }',
     // Bỏ khoảng đệm dành cho thanh trên, cho video chiếm hết cửa sổ.
-    // Fullscreen/cửa sổ ngang: video dọc cao hết màn hình, căn giữa trên
-    // nền đen, giữ nguyên tỷ lệ (object-fit: contain, không méo/cắt).
+    // Video giữ đúng tỷ lệ gốc mọi khổ (vuông/ngang/dọc): lấp đầy khung
+    // chứa của Facebook bằng object-fit: contain, phần thừa là nền đen
+    // căn giữa. KHÔNG ép height:100vh lên thẻ video — khung chứa của
+    // Facebook hẹp/thấp hơn cửa sổ sẽ làm video vuông bị co méo (bố test
+    // 0.2.1). Fullscreen video dọc vẫn cao hết màn hình vì khung chứa
+    // của Reels cao 100vh.
     'html, body { background: #000 !important; height: 100% !important; }',
     'body { padding-top: 0 !important; margin-top: 0 !important; }',
     '[role="main"] { margin: 0 !important; padding: 0 !important; width: 100vw !important; min-height: 100vh !important; background: #000 !important; }',
-    'video { object-fit: contain !important; background: #000 !important; height: 100vh !important; max-height: 100vh !important; }',
+    'video { object-fit: contain !important; background: #000 !important; ' +
+      'width: 100% !important; height: 100% !important; ' +
+      'max-width: 100vw !important; max-height: 100vh !important; }',
     // Ẩn mô tả video (bật/tắt từ menu Xem): tên người đăng/caption/hashtag
     // được JS đánh dấu data-vnreel-desc.
     'html.vnreel-hide-desc [data-vnreel-desc="1"] { display: none !important; }',
@@ -247,6 +253,20 @@
       if (Math.abs(v.playbackRate - r) > 0.01) v.playbackRate = r;
     });
   }
+
+  // Ép tỷ lệ gốc bằng inline style !important (thắng cả style Facebook
+  // gắn trực tiếp lên thẻ video): contain + lấp đầy khung chứa, không
+  // ép chiều cao theo cửa sổ. tick() gọi liên tục nên video mới cũng đúng.
+  function fixVideoRatio() {
+    document.querySelectorAll('video').forEach(function (v) {
+      v.style.setProperty('object-fit', 'contain', 'important');
+      v.style.setProperty('width', '100%', 'important');
+      v.style.setProperty('height', '100%', 'important');
+      v.style.setProperty('max-width', '100vw', 'important');
+      v.style.setProperty('max-height', '100vh', 'important');
+      v.style.setProperty('background', '#000', 'important');
+    });
+  }
   function stepRate(dir) {
     var cur = settings.playbackRate || 1;
     var idx = 0, best = 1e9;
@@ -446,6 +466,7 @@
     if (settings.hideDescription) markDescriptions();
     if (settings.hideActions) markActions();
     applyPlaybackRate();
+    fixVideoRatio();
     applyVolumeToNewVideo();
     maybeAutoNext();
   }
@@ -750,7 +771,7 @@
       // Gửi URL media + tên file về Rust tải xuống thư mục Download.
       location.href = 'https://vn-reel.invalid/download?url=' +
         encodeURIComponent(result.url) + '&name=' + encodeURIComponent(filename);
-      if (!button) window.__vnReelToast('Đang tải video về thư mục Download…');
+      if (!button) window.__vnReelToast('Đang tải video…');
     }).catch(function (error) {
       setButtonState(button, 'error', error && error.message);
       window.__vnReelToast('Tải lỗi: ' + ((error && error.message) || 'không lấy được URL video'));

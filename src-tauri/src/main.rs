@@ -38,6 +38,9 @@ struct Settings {
     playback_rate: f64,
     hide_actions: bool,
     volume: f64,
+    /// Thư mục lưu video/khung hình do người dùng chọn; None = mặc định
+    /// (Download cho video, Pictures cho khung hình).
+    save_dir: Option<String>,
 }
 
 impl Default for Settings {
@@ -50,6 +53,7 @@ impl Default for Settings {
             playback_rate: 1.0,
             hide_actions: false,
             volume: 1.0,
+            save_dir: None,
         }
     }
 }
@@ -282,6 +286,60 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
     false
 }
 
+/// Chạy tiến trình phụ (curl.exe/PowerShell/clip.exe) mà KHÔNG hiện cửa
+/// sổ console đen nhấp nháy — bố test 0.2.1 thấy cmd hiện rồi tự tắt
+/// rất phiền. CREATE_NO_WINDOW trên Windows; nền tảng khác chạy thường.
+fn hidden_command(program: &str) -> std::process::Command {
+    let mut cmd = std::process::Command::new(program);
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        cmd.creation_flags(CREATE_NO_WINDOW);
+    }
+    cmd
+}
+
+/// Thư mục lưu video: thư mục người dùng đã chọn (nếu còn tồn tại/tạo
+/// được), không thì thư mục Download mặc định.
+fn video_save_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    if let Some(dir) = settings().save_dir {
+        let path = PathBuf::from(dir);
+        if std::fs::create_dir_all(&path).is_ok() {
+            return Some(path);
+        }
+    }
+    app.path()
+        .download_dir()
+        .ok()
+        .or_else(|| std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads")))
+}
+
+/// Thư mục lưu khung hình: thư mục người dùng đã chọn, không thì Pictures
+/// (không có thì Download) như cũ.
+fn capture_save_dir(app: &tauri::AppHandle) -> Option<PathBuf> {
+    if let Some(dir) = settings().save_dir {
+        let path = PathBuf::from(dir);
+        if std::fs::create_dir_all(&path).is_ok() {
+            return Some(path);
+        }
+    }
+    app.path()
+        .picture_dir()
+        .ok()
+        .or_else(|| app.path().download_dir().ok())
+}
+
+/// Nhãn thư mục lưu hiện tại để hiện trong About/toast.
+fn save_dir_label(app: &tauri::AppHandle) -> String {
+    match settings().save_dir {
+        Some(dir) => dir,
+        None => video_save_dir(app)
+            .map(|p| format!("{} (mặc định)", p.display()))
+            .unwrap_or_else(|| "Download (mặc định)".to_string()),
+    }
+}
+
 fn toast(app: &tauri::AppHandle, msg: &str) {
     if let Some(window) = app.get_webview_window("main") {
         let _ = window.eval(&format!(
@@ -343,11 +401,11 @@ fn start_download(app: tauri::AppHandle, media_url: String, filename: String) {
         download_result(&app, "error");
         return;
     }
-    toast(&app, "Đang tải video về thư mục Download…");
+    toast(&app, "Đang tải video…");
     std::thread::spawn(move || {
         match download_media_file(&app, &media_url, &filename) {
             Ok(name) => {
-                toast(&app, &format!("Tải xong: {name} (thư mục Download)"));
+                toast(&app, &format!("Tải xong: {name}"));
                 download_result(&app, "ok");
             }
             Err(e) => {
@@ -384,7 +442,7 @@ fn sanitize_filename(name: &str) -> String {
     name
 }
 
-/// Tải thẳng file media về thư mục Download bằng curl.exe có sẵn trên
+/// Tải thẳng file media về thư mục lưu đã chọn bằng curl.exe có sẵn trên
 /// Windows 10/11 (dự phòng PowerShell). Không dùng yt-dlp, không lưu
 /// cookie/mật khẩu — URL media đã được inject lấy bằng phiên đăng nhập
 /// sẵn trong app (Facebook Media Downloader của TungLV).
@@ -393,14 +451,8 @@ fn download_media_file(
     media_url: &str,
     filename: &str,
 ) -> Result<String, String> {
-    let downloads = app
-        .path()
-        .download_dir()
-        .ok()
-        .or_else(|| {
-            std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads"))
-        })
-        .ok_or_else(|| "không tìm thấy thư mục Download".to_string())?;
+    let downloads = video_save_dir(app)
+        .ok_or_else(|| "không tìm thấy thư mục lưu video".to_string())?;
     std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
 
     let filename = sanitize_filename(filename);
@@ -413,7 +465,7 @@ fn download_media_file(
     }
     let part = dest.with_extension("mp4.part");
 
-    let curl_ok = std::process::Command::new("curl.exe")
+    let curl_ok = hidden_command("curl.exe")
         .args(["-L", "--fail", "--silent", "--show-error", "-o"])
         .arg(&part)
         .arg(media_url)
@@ -427,8 +479,8 @@ fn download_media_file(
             media_url.replace('\'', "''"),
             part.display().to_string().replace('\'', "''")
         );
-        let ps_ok = std::process::Command::new("powershell")
-            .args(["-NoProfile", "-Command", &ps])
+        let ps_ok = hidden_command("powershell")
+            .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
@@ -468,7 +520,7 @@ fn copy_link_to_clipboard(app: &tauri::AppHandle, text: &str) {
         return;
     }
     use std::io::Write;
-    let ok = std::process::Command::new("clip.exe")
+    let ok = hidden_command("clip.exe")
         .stdin(std::process::Stdio::piped())
         .spawn()
         .and_then(|mut child| {
@@ -496,8 +548,8 @@ struct CaptureBuf {
 static CAPTURES: OnceLock<Mutex<std::collections::HashMap<String, CaptureBuf>>> = OnceLock::new();
 
 /// Nhận từng đoạn base64 của khung hình PNG từ inject, đủ đoạn thì
-/// ghép, giải mã, kiểm tra chữ ký PNG rồi lưu vào thư mục Pictures
-/// (không có thì Download). Giới hạn số đoạn/kích thước chống lạm dụng.
+/// ghép, giải mã, kiểm tra chữ ký PNG rồi lưu vào thư mục lưu đã
+/// chọn (mặc định Pictures, không có thì Download). Giới hạn số đoạn/kích thước chống lạm dụng.
 fn handle_capture_chunk(app: &tauri::AppHandle, id: &str, idx: usize, total: usize, data: String) {
     if id.is_empty()
         || id.len() > 32
@@ -550,12 +602,8 @@ fn handle_capture_chunk(app: &tauri::AppHandle, id: &str, idx: usize, total: usi
 }
 
 fn save_capture(app: &tauri::AppHandle, bytes: &[u8]) -> Result<String, String> {
-    let dir = app
-        .path()
-        .picture_dir()
-        .ok()
-        .or_else(|| app.path().download_dir().ok())
-        .ok_or_else(|| "không tìm thấy thư mục Pictures/Download".to_string())?;
+    let dir = capture_save_dir(app)
+        .ok_or_else(|| "không tìm thấy thư mục lưu khung hình".to_string())?;
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -660,6 +708,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     let capture = MenuItemBuilder::with_id("capture-frame", "Chụp khung hình")
         .accelerator("CmdOrCtrl+Shift+S")
         .build(app)?;
+    let save_dir = MenuItemBuilder::with_id("save-dir", "Thư mục lưu video…").build(app)?;
     let copy_link = MenuItemBuilder::with_id("copy-link", "Copy link reel đang xem")
         .accelerator("CmdOrCtrl+Shift+C")
         .build(app)?;
@@ -700,6 +749,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
             &home,
             &reload,
             &download,
+            &save_dir,
             &capture,
             &copy_link,
             &rotate,
@@ -847,6 +897,25 @@ fn main() {
                     apply_settings_to_page(&window);
                 }
             }
+            "save-dir" => {
+                // Chọn thư mục lưu video/khung hình cá nhân hóa; nhớ
+                // lựa chọn trong settings, toast báo thư mục mới.
+                let app2 = app.clone();
+                let mut builder = app
+                    .dialog()
+                    .file()
+                    .set_title("Chọn thư mục lưu video");
+                if let Some(current) = video_save_dir(app) {
+                    builder = builder.set_directory(current);
+                }
+                builder.pick_folder(move |folder| {
+                    if let Some(path) = folder.and_then(|f| f.into_path().ok()) {
+                        let label = path.display().to_string();
+                        update_settings(|s| s.save_dir = Some(label.clone()));
+                        toast(&app2, &format!("Thư mục lưu video: {label}"));
+                    }
+                });
+            }
             "capture-frame" => {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.eval(
@@ -873,8 +942,9 @@ fn main() {
             "about" => {
                 app.dialog()
                     .message(format!(
-                        "{APP_NAME} {}\nApp chỉ để xem video Facebook Reels.\nCơ chế tải video: Facebook Media Downloader của TungLV.\n\nPhím tắt: ↑/↓ chuyển video · Ctrl+↑/Ctrl+↓ âm lượng · < > tốc độ phát · M tắt tiếng · F/F11 toàn màn hình · Ctrl+O xoay ngang/dọc · Ctrl+T luôn nổi · Ctrl+D ẩn mô tả · Ctrl+Shift+H ẩn nút tương tác · Ctrl+Shift+N tự lướt · Ctrl+S tải video · Ctrl+Shift+S chụp khung hình · Ctrl+Shift+C copy link reel.\n\n{DISCLAIMER}\n\nCopyright TungTQ\n{WEBSITE}",
-                        env!("CARGO_PKG_VERSION")
+                        "{APP_NAME} {}\nApp chỉ để xem video Facebook Reels.\nCơ chế tải video: Facebook Media Downloader của TungLV.\nThư mục lưu video: {}\n\nPhím tắt: ↑/↓ chuyển video · Ctrl+↑/Ctrl+↓ âm lượng · < > tốc độ phát · M tắt tiếng · F/F11 toàn màn hình · Ctrl+O xoay ngang/dọc · Ctrl+T luôn nổi · Ctrl+D ẩn mô tả · Ctrl+Shift+H ẩn nút tương tác · Ctrl+Shift+N tự lướt · Ctrl+S tải video · Ctrl+Shift+S chụp khung hình · Ctrl+Shift+C copy link reel.\n\n{DISCLAIMER}\n\nCopyright TungTQ\n{WEBSITE}",
+                        env!("CARGO_PKG_VERSION"),
+                        save_dir_label(app)
                     ))
                     .title(format!("Về {APP_NAME}"))
                     .show(|_| {});

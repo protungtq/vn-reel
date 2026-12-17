@@ -1,6 +1,6 @@
 [package]
 name = "vn-reel"
-version = "0.2.1"
+version = "0.2.2"
 description = "VN Reel — app desktop chỉ để xem video Facebook Reels"
 authors = ["TungTQ"]
 license = "MIT"
