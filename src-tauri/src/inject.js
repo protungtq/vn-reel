@@ -16,6 +16,11 @@
     // vẫn mở xem được.
     '[role="banner"] { display: none !important; }',
     '[role="navigation"] { display: none !important; }',
+    // Cột trái trang Reels (Reels/Dành cho bạn/Đang theo dõi/Trang cá
+    // nhân): JS cleanupColumns() nhận diện theo nhãn rồi đánh dấu,
+    // CSS giữ ẩn kể cả Facebook gắn lại inline style; tick() quét lại
+    // liên tục nên render lại cũng bị ẩn, kể cả fullscreen F11.
+    '[data-vnreel-leftnav="1"] { display: none !important; visibility: hidden !important; }',
     // Bỏ khoảng đệm dành cho thanh trên, cho video chiếm hết cửa sổ.
     // Video giữ đúng tỷ lệ gốc mọi khổ (vuông/ngang/dọc) bằng
     // object-fit: contain, phần thừa là nền đen căn giữa. Khung chứa
@@ -63,7 +68,7 @@
     // sổ dọc các nút con kèm nhãn chữ phía trên, bấm lại/bấm ra ngoài thì
     // thu gọn (bố dặn 17/12 cho gọn, 6 nút rời chiếm chỗ). Mặc định thu
     // gọn mỗi lần mở app.
-    '#vn-reel-tools { position:fixed !important; right:14px !important; bottom:14px !important; z-index:2147483647 !important; display:flex !important; flex-direction:column !important; align-items:flex-end !important; gap:10px !important; opacity:.45 !important; transition:opacity .2s ease !important; font-family:system-ui,sans-serif !important; }',
+    '#vn-reel-tools { position:fixed !important; right:14px !important; bottom:40px !important; z-index:2147483647 !important; display:flex !important; flex-direction:column !important; align-items:flex-end !important; gap:10px !important; opacity:.45 !important; transition:opacity .2s ease !important; font-family:system-ui,sans-serif !important; }',
     '#vn-reel-tools:hover, #vn-reel-tools.vnreel-open { opacity:1 !important; }',
     '#vn-reel-tools-menu { display:flex !important; flex-direction:column !important; align-items:flex-end !important; gap:8px !important; opacity:0 !important; visibility:hidden !important; transform:translateY(12px) scale(.96) !important; transform-origin:bottom right !important; pointer-events:none !important; transition:opacity .18s ease, transform .18s ease, visibility .18s !important; }',
     '#vn-reel-tools.vnreel-open #vn-reel-tools-menu { opacity:1 !important; visibility:visible !important; transform:translateY(0) scale(1) !important; pointer-events:auto !important; }',
@@ -80,7 +85,7 @@
     // vài giây một lần, không che video. Bật/tắt ở menu Xem →
     // Hiện nút mời cafe, mặc định hiện.
     '@keyframes vnreel-gift-wiggle { 0%, 82%, 100% { transform:rotate(0deg); } 85% { transform:rotate(-9deg); } 88% { transform:rotate(8deg); } 91% { transform:rotate(-6deg); } 94% { transform:rotate(4deg); } 97% { transform:rotate(0deg); } }',
-    '#vn-reel-donate { position:fixed !important; left:14px !important; bottom:14px !important; z-index:2147483647 !important; width:44px !important; height:44px !important; padding:0 !important; margin:0 !important; border:2px solid rgba(255,255,255,.85) !important; border-radius:50% !important; background:linear-gradient(145deg, rgba(239,68,68,.96), rgba(185,28,28,.96)) !important; color:#fff !important; font-size:21px !important; line-height:1 !important; cursor:pointer !important; opacity:.94 !important; box-shadow:0 3px 12px rgba(220,38,38,.55), 0 2px 8px rgba(0,0,0,.45) !important; transition:opacity .2s ease, transform .15s ease !important; font-family:system-ui,sans-serif !important; animation:vnreel-gift-wiggle 4.5s ease-in-out infinite !important; }',
+    '#vn-reel-donate { position:fixed !important; left:14px !important; bottom:40px !important; z-index:2147483647 !important; width:44px !important; height:44px !important; padding:0 !important; margin:0 !important; border:2px solid rgba(255,255,255,.85) !important; border-radius:50% !important; background:linear-gradient(145deg, rgba(239,68,68,.96), rgba(185,28,28,.96)) !important; color:#fff !important; font-size:21px !important; line-height:1 !important; cursor:pointer !important; opacity:.94 !important; box-shadow:0 3px 12px rgba(220,38,38,.55), 0 2px 8px rgba(0,0,0,.45) !important; transition:opacity .2s ease, transform .15s ease !important; font-family:system-ui,sans-serif !important; animation:vnreel-gift-wiggle 4.5s ease-in-out infinite !important; }',
     '#vn-reel-donate::after { content:"" !important; position:absolute !important; top:-1px !important; right:-1px !important; width:11px !important; height:11px !important; border-radius:50% !important; background:#facc15 !important; border:2px solid #fff !important; box-shadow:0 1px 4px rgba(0,0,0,.4) !important; pointer-events:none !important; }',
     '#vn-reel-donate:hover { opacity:1 !important; transform:scale(1.12) !important; animation:none !important; }',
     '#vn-reel-donate:active { transform:scale(.94) !important; animation:none !important; }',
@@ -111,7 +116,7 @@
     if (!t) {
       t = document.createElement('div');
       t.id = 'vn-reel-toast';
-      t.style.cssText = 'position:fixed;left:50%;bottom:76px;transform:translateX(-50%);' +
+      t.style.cssText = 'position:fixed;left:50%;bottom:104px;transform:translateX(-50%);' +
         'z-index:2147483647;background:rgba(20,20,20,.92);color:#fff;padding:10px 16px;' +
         'border-radius:10px;font:14px system-ui,sans-serif;max-width:86vw;text-align:center;' +
         'box-shadow:0 2px 10px rgba(0,0,0,.5);pointer-events:none;transition:opacity .3s;';
@@ -204,39 +209,127 @@
     return best;
   }
 
-  // Giấu cột trái thừa của trang Reels (chữ "Reels" + icon sao/lưu/trang
-  // cá nhân) và cột phải quảng cáo/bạn bè; nhưng panel bình luận thì giữ.
+  // Giấu cột trái thừa của trang Reels (chữ "Reels" + Dành cho bạn/Đang
+  // theo dõi/Trang cá nhân) ở MỌI chế độ kể cả fullscreen F11, và cột
+  // phải quảng cáo/bạn bè; nhưng panel bình luận phía phải thì giữ.
+  // Cách cũ chỉ leo 6 cấp từ tiêu đề "Reels" và đòi cột rộng <=300px,
+  // cao >= nửa màn hình: ở cửa sổ rộng/fullscreen container cột trái
+  // thường rộng hơn 300px và chỉ cao theo nội dung (~250px) nên trượt,
+  // cột vẫn hiện (bố báo 17/12). Nay nhận diện theo nhiều nhãn cột
+  // trái, leo sâu hơn, chọn khối tổ tiên hẹp nhất-nhưng-cao-nhất chứa
+  // các nhãn mà không chứa video/ô nhập bình luận, đánh dấu
+  // data-vnreel-leftnav để CSS giữ ẩn; tick() gọi lại mỗi 800ms nên
+  // Facebook render lại node mới cũng bị ẩn tiếp.
+  var LEFTNAV_LABELS = [
+    'Reels', 'Dành cho bạn', 'For you', 'Đang theo dõi', 'Following',
+    'Trang cá nhân', 'Your profile', 'Profile', 'Đã lưu', 'Saved'
+  ];
+  function isLeftNavLabel(text) {
+    return LEFTNAV_LABELS.indexOf((text || '').trim()) !== -1;
+  }
+  function hasCommentBox(el) {
+    return !!el.querySelector('[contenteditable="true"], [role="textbox"], textarea');
+  }
+  function hideLeftNavNode(el) {
+    el.setAttribute('data-vnreel-leftnav', '1');
+    el.style.setProperty('display', 'none', 'important');
+  }
   function cleanupColumns() {
-    // Cột trái: tìm tiêu đề "Reels" sát mép trái, leo lên khối cột hẹp cao.
-    var heads = document.querySelectorAll('h1, h2, span, div');
-    for (var i = 0; i < heads.length; i++) {
-      var el = heads[i];
-      if (el.childElementCount !== 0 || (el.textContent || '').trim() !== 'Reels') continue;
-      var r = el.getBoundingClientRect();
-      if (r.left > 220 || r.top > 220) continue;
-      var node = el;
-      for (var up = 0; up < 6 && node.parentElement; up++) {
-        node = node.parentElement;
-        var nr = node.getBoundingClientRect();
-        if (nr.width > 0 && nr.width <= 300 && nr.height >= innerHeight * 0.5 && nr.left < 60) {
-          node.style.setProperty('display', 'none', 'important');
-          break;
-        }
+    // 1) Gom các "mỏ neo" nhãn cột trái sát mép trái, nửa trên màn hình.
+    //    Khổ hẹp nhãn chữ bị rút thành icon thì aria-label vẫn còn.
+    //    Không lấy mỏ neo trong panel bình luận/dialog/nút của app.
+    var anchors = [];
+    var seenAnchor = [];
+    document.querySelectorAll(
+      'h1, h2, span, a, [role="button"], [role="link"], [aria-label]'
+    ).forEach(function (el) {
+      if (el.closest('#vn-reel-tools, #vn-reel-donate, [role="dialog"], [data-vnreel-comments="1"]')) return;
+      var label = '';
+      var text = (el.textContent || '').trim();
+      if (el.childElementCount <= 2 && isLeftNavLabel(text)) label = text;
+      else if (isLeftNavLabel(el.getAttribute('aria-label'))) {
+        label = (el.getAttribute('aria-label') || '').trim();
       }
-      break;
+      if (!label) return;
+      var r = el.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      if (r.left > 460 || r.top > innerHeight * 0.6) return;
+      if (label === 'Reels' && (r.left > 300 || r.top > 260)) return;
+      // Bỏ mỏ neo lồng trong mỏ neo đã lấy (span trong button...).
+      for (var i = 0; i < seenAnchor.length; i++) {
+        if (seenAnchor[i].contains(el)) return;
+      }
+      seenAnchor.push(el);
+      anchors.push(el);
+    });
+
+    if (anchors.length) {
+      // Trần bề rộng cột: khổ hẹp là thanh icon ~60-90px, khổ rộng/
+      // fullscreen cột nhãn có thể tới ~360-460px; khối chứa cả video
+      // thì rộng gần hết cửa sổ nên không bao giờ lọt trần này.
+      var maxColWidth = Math.max(150, Math.min(540, innerWidth * 0.42));
+      var best = null;
+      // Leo từ từng mỏ neo, nhớ khối tổ tiên cao nhất còn thỏa: sát mép
+      // trái, hẹp, đủ cao chứa cột, không chứa video, không chứa ô
+      // nhập bình luận (phân biệt panel bình luận phía phải), không
+      // chứa nút của app, không phải body/main.
+      anchors.forEach(function (anchor) {
+        var node = anchor.parentElement;
+        for (var up = 0; up < 16 && node; up++) {
+          if (node === document.body || node === document.documentElement) break;
+          if (node.getAttribute && node.getAttribute('role') === 'main') break;
+          if (node.querySelector('video')) break;
+          if (hasCommentBox(node)) break;
+          if (node.querySelector('#vn-reel-tools, #vn-reel-donate')) break;
+          var nr = node.getBoundingClientRect();
+          if (nr.width > maxColWidth) break; // tổ tiên trên chỉ rộng thêm
+          if (nr.left <= 90 && nr.width >= 36 && nr.height >= 80 &&
+              nr.right <= innerWidth * 0.58) {
+            if (!best || node.contains(best)) best = node;
+          }
+          node = node.parentElement;
+        }
+      });
+      if (best) {
+        hideLeftNavNode(best);
+      } else {
+        // Dự phòng: container cột quá rộng/khác lạ thì giấu từng khối
+        // nhãn một, ít nhất chữ/icon cột trái biến mất.
+        anchors.forEach(function (anchor) {
+          var node = anchor;
+          for (var up = 0; up < 5 && node.parentElement; up++) {
+            var p = node.parentElement;
+            var pr = p.getBoundingClientRect();
+            if (pr.width > maxColWidth || p.querySelector('video') ||
+                hasCommentBox(p)) break;
+            node = p;
+            if (pr.height >= 36) break;
+          }
+          hideLeftNavNode(node);
+        });
+      }
     }
-    // Complementary: panel bình luận (có ô nhập hoặc chữ Bình luận/Comments)
-    // thì hiện; cột quảng cáo/bạn bè còn lại thì giấu.
+
+    // 2) Complementary: panel bình luận (phía phải, có ô nhập hoặc tiêu
+    //    đề Bình luận/Comments, không mang nhãn cột trái) thì hiện;
+    //    cột trái/quảng cáo/bạn bè còn lại thì giấu. Cột trái đôi khi
+    //    cũng mang role complementary nên phải xét nhãn trước: có nhãn
+    //    cột trái + không ô nhập = cột trái, giấu bất kể vị trí.
     document.querySelectorAll('[role="complementary"]').forEach(function (panel) {
-      var text = (panel.textContent || '').slice(0, 400);
-      var isComments = !!panel.querySelector('[contenteditable="true"], [role="textbox"], textarea') ||
-        /bình luận|comments/i.test(text);
+      if (panel.querySelector('video')) return;
+      var text = (panel.textContent || '').slice(0, 600);
+      var hasLeftNav = LEFTNAV_LABELS.slice(1).some(function (label) {
+        return text.indexOf(label) !== -1;
+      });
+      var isComments = !hasLeftNav &&
+        (hasCommentBox(panel) || /bình luận|comments/i.test(text));
       if (isComments) {
+        panel.removeAttribute('data-vnreel-leftnav');
         panel.setAttribute('data-vnreel-comments', '1');
         panel.style.removeProperty('display');
       } else {
         panel.removeAttribute('data-vnreel-comments');
-        panel.style.setProperty('display', 'none', 'important');
+        hideLeftNavNode(panel);
       }
     });
   }
@@ -333,7 +426,17 @@
     // Thẻ reel (con trực tiếp của danh sách/khung cuộn) phải cao đúng
     // 100vh: height:100% ở cấp này là 100% chiều cao cả danh sách
     // nhiều reel, sẽ vỡ feed. Các khung trong thẻ thì 100% của thẻ.
-    el.style.setProperty('height', isItem ? '100vh' : '100%', 'important');
+    // Chừa dải an toàn 30px ở đáy: giãn đúng 100vh làm thanh tiến độ
+    // phát video bị đẩy sát/quá mép dưới, đáy video hơi bị xém
+    // (bố báo 17/12). Thẻ reel cao 100vh-30px, khung cuộn cũng vậy
+    // (dưới đây) nên snap vẫn khớp từng reel.
+    el.style.setProperty('height', isItem ? 'calc(100vh - 30px)' : '100%', 'important');
+    el.style.setProperty('box-sizing', 'border-box', 'important');
+    if (isItem) {
+      el.style.setProperty('margin-top', '0', 'important');
+      el.style.setProperty('padding-top', '0', 'important');
+      el.style.setProperty('padding-bottom', '0', 'important');
+    }
     el.style.setProperty('max-width', 'none', 'important');
     el.style.setProperty('max-height', 'none', 'important');
     el.style.setProperty('min-width', '0', 'important');
@@ -363,7 +466,10 @@
         if (node.getAttribute && node.getAttribute('role') === 'main') break;
         if (isScroller(node)) {
           node.style.setProperty('width', '100vw', 'important');
-          node.style.setProperty('height', '100vh', 'important');
+          node.style.setProperty('height', 'calc(100vh - 30px)', 'important');
+          node.style.setProperty('margin-top', '0', 'important');
+          node.style.setProperty('padding-top', '0', 'important');
+          node.style.setProperty('box-sizing', 'border-box', 'important');
           node.style.setProperty('max-width', 'none', 'important');
           node.style.setProperty('max-height', 'none', 'important');
           break;
@@ -378,7 +484,30 @@
       }
     });
   }
-  window.addEventListener('resize', function () { stretchVideoFrames(); });
+  // Thanh tiến độ phát video (seek bar) của Facebook: role=slider/
+  // progressbar nằm đáy khung video. Nếu bị đẩy tràn khỏi đáy màn
+  // hình (khung giãn 100vh, mô tả overlay...) thì dịch lên vừa đủ
+  // để luôn nhìn + kéo được; transform giữ nguyên khả năng kéo.
+  function rescueSeekBars() {
+    document.querySelectorAll('[role="slider"], [role="progressbar"]').forEach(function (el) {
+      try {
+        var r = el.getBoundingClientRect();
+        if (!r.width || r.width < 80) return; // slider âm lượng nhỏ, bỏ qua
+        if (r.bottom < 0 || r.top > innerHeight) return; // reel khác ngoài màn hình
+        var overflow = r.bottom - (innerHeight - 34);
+        if (overflow > 0) {
+          el.style.setProperty('transform', 'translateY(' + (-overflow) + 'px)', 'important');
+          el.setAttribute('data-vnreel-seek', '1');
+        } else if (el.getAttribute('data-vnreel-seek')) {
+          el.style.removeProperty('transform');
+          el.removeAttribute('data-vnreel-seek');
+        }
+        el.style.setProperty('z-index', '2147483001', 'important');
+        el.style.setProperty('pointer-events', 'auto', 'important');
+      } catch (e) { /* selector trượt thì thôi */ }
+    });
+  }
+  window.addEventListener('resize', function () { stretchVideoFrames(); rescueSeekBars(); });
   function stepRate(dir) {
     var cur = settings.playbackRate || 1;
     var idx = 0, best = 1e9;
@@ -704,6 +833,7 @@
     if (settings.hideActions) markActions();
     applyPlaybackRate();
     stretchVideoFrames();
+    rescueSeekBars();
     applyVolumeToNewVideo();
     maybeAutoNext();
   }
