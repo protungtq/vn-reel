@@ -31,12 +31,12 @@
     : 'https://www.facebook.com/reel/';
   // Đăng nhập mobile đi thẳng trang login touch trong WebView, không
   // qua nút/deep-link của Facebook (tường đăng nhập bấm không ăn).
-  var LOGIN_URL = 'https://touch.facebook.com/login/';
+  var LOGIN_URL = 'https://m.facebook.com/login/?next=%2Freel%2F';
   // Chẩn đoán nhìn thấy được (bố test máy thật 17/12: bấm Đăng nhập
   // không ăn mà không biết handler có chạy/đúng bản mới không): stamp
   // nhỏ góc dưới trái hiện phiên bản + mốc build + đường dẫn hiện tại,
   // toast khi bấm Đăng nhập. Đổi stamp mỗi lượt sửa đăng nhập.
-  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2025-login4';
+  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2100-login5';
   function ensureBuildStamp() {
     if (!IS_MOBILE || !document.body) return;
     var el = document.getElementById('vn-reel-stamp');
@@ -50,7 +50,10 @@
       document.body.appendChild(el);
     }
     el.textContent = BUILD_STAMP + ' · ' + location.pathname +
-      (loginState ? ' · login: ' + loginState : '');
+      (loginState ? ' · login: ' + loginState : '') +
+      (window.__vnReelLoginNav ? ' · ' + window.__vnReelLoginNav : '') +
+      (window.__vnReelNavLog ? ' · nav: ' + window.__vnReelNavLog : '') +
+      (loginTrace ? ' · paths: ' + loginTrace : '');
   }
   // Mở đăng nhập (login3): cầu vn-reel.invalid/login chết lặng trên
   // máy thật (toast hiện, pathname đứng /reel/) — nhiều khả năng
@@ -68,6 +71,30 @@
   // tap → invoke ok / invoke lỗi … / no-invoke → window.open …
   var loginNavAt = 0;
   var loginState = '';
+  // login5: chuỗi pathname 3 giây sau bấm + lưu sessionStorage để
+  // qua reload cùng origin vẫn thấy có vào /login rồi nảy về không.
+  var loginTrace = '';
+  try { loginTrace = sessionStorage.getItem('vnreel-login-trace') || ''; } catch (e) {}
+  function traceLoginPaths() {
+    var seen = [location.pathname], t0 = Date.now();
+    var iv = setInterval(function () {
+      if (seen[seen.length - 1] !== location.pathname) seen.push(location.pathname);
+      loginTrace = seen.join(' → ');
+      try { sessionStorage.setItem('vnreel-login-trace', loginTrace); } catch (e) {}
+      ensureBuildStamp();
+      if (Date.now() - t0 > 3000) clearInterval(iv);
+    }, 250);
+  }
+  function markLoginGrace() {
+    try { sessionStorage.setItem('vnreel-login-at', String(Date.now())); } catch (e) {}
+    traceLoginPaths();
+  }
+  function loginGraceActive() {
+    try {
+      var at = Number(sessionStorage.getItem('vnreel-login-at') || 0);
+      return at && Date.now() - at < 60000;
+    } catch (e) { return false; }
+  }
   function setLoginState(state) {
     loginState = state;
     ensureBuildStamp();
@@ -103,6 +130,7 @@
     var now = Date.now();
     if (now - loginNavAt < 1500) return;
     loginNavAt = now;
+    markLoginGrace();
     setLoginState('tap');
     if (window.__vnReelToast) window.__vnReelToast('Đang mở đăng nhập…');
     var fromPath = location.pathname;
@@ -122,6 +150,7 @@
     var now = Date.now();
     if (now - loginNavAt < 1500) return; // chống bấm đúp
     loginNavAt = now;
+    markLoginGrace();
     setLoginState('tap');
     if (window.__vnReelToast) window.__vnReelToast('Đang mở đăng nhập…');
     var fromPath = location.pathname;
@@ -414,7 +443,7 @@
   }
   var bouncing = false;
   function guardPath() {
-    if (bouncing || pathAllowed(location.pathname)) return;
+    if (bouncing || pathAllowed(location.pathname) || loginGraceActive()) return;
     bouncing = true;
     location.replace(REELS_HOME);
   }
@@ -426,7 +455,7 @@
     if (u.protocol !== 'http:' && u.protocol !== 'https:') return;
     var host = u.hostname;
     if (host !== 'facebook.com' && !host.endsWith('.facebook.com')) return;
-    if (pathAllowed(u.pathname)) return;
+    if (pathAllowed(u.pathname) || loginGraceActive()) return;
     e.preventDefault();
     e.stopPropagation();
     e.stopImmediatePropagation();
@@ -623,7 +652,7 @@
             u.pathname.startsWith('/login')) return u.href;
       } catch (e) { /* dùng mặc định dưới */ }
     }
-    return 'https://touch.facebook.com/login/';
+    return LOGIN_URL;
   }
   // Sheet đáy "Tận hưởng trải nghiệm trọn vẹn / Mở ứng dụng / Đăng
   // nhập" chắn nửa màn hình khi chưa đăng nhập (ảnh máy thật 17/12):
@@ -675,7 +704,7 @@
       vnReelDiag.loginSheetHidden++;
       diagLog('đã ẩn sheet mời mở ứng dụng');
     }
-    return best ? (loginHref || 'https://touch.facebook.com/login/') : null;
+    return best ? (loginHref || LOGIN_URL) : null;
   }
   function ensureMobileLoginButton() {
     if (!IS_MOBILE || isAuthPath()) return;

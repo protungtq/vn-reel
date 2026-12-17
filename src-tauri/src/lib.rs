@@ -33,6 +33,40 @@ const ERROR_PAGE: &str = "data:text/html;charset=utf-8,%3Cbody style='font-famil
 /// Facebook thành công).
 static AUTO_RETRIED: std::sync::atomic::AtomicBool =
     std::sync::atomic::AtomicBool::new(false);
+/// Đích đăng nhập mobile: m.facebook.com (touch /login/ bấm invoke ok
+/// mà pathname đứng /reel/ trên máy bố 17/12 — nghi Facebook nảy
+/// touch login về reel hoặc guard chặn đường trung gian).
+const LOGIN_URL: &str = "https://m.facebook.com/login/?next=%2Freel%2F";
+/// Ân hạn sau khi bấm Đăng nhập (epoch giây): chuỗi chuyển hướng của
+/// Facebook có thể qua đường trung gian ngoài whitelist (/home.php,
+/// /l.php...) — guard native chặn + kéo về Reels ngay là login chết
+/// trông như không bấm được. Trong 60 giây này cho qua mọi đường
+/// facebook.com.
+static LOGIN_GRACE_UNTIL: std::sync::atomic::AtomicU64 =
+    std::sync::atomic::AtomicU64::new(0);
+/// Chuỗi host+path điều hướng gần nhất, đẩy xuống stamp chẩn đoán để
+/// biết có vào /login rồi nảy về không (login5).
+static NAV_LOG: OnceLock<Mutex<Vec<String>>> = OnceLock::new();
+fn nav_log_push(app: &tauri::AppHandle, entry: String) {
+    let log = NAV_LOG.get_or_init(|| Mutex::new(Vec::new()));
+    let joined = {
+        let mut v = log.lock().unwrap();
+        if v.last() != Some(&entry) { v.push(entry); }
+        if v.len() > 8 { v.drain(..v.len() - 8); }
+        v.join(" → ")
+    };
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(&format!(
+            "window.__vnReelNavLog = {joined:?}; var e=document.getElementById('vn-reel-stamp'); if(e && !e.textContent.includes('nav:')) e.textContent += ' · nav: ' + window.__vnReelNavLog;"
+        ));
+    }
+}
+fn login_grace_active() -> bool {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    now < LOGIN_GRACE_UNTIL.load(std::sync::atomic::Ordering::SeqCst)
+}
 const INJECT_JS: &str = include_str!("inject.js");
 // inject.js cần biết chắc nền tảng: mobile tắt CSS giãn khung desktop
 // (áp lên feed Facebook mobile làm vỡ layout), desktop giữ nguyên.
@@ -600,17 +634,31 @@ fn open_external_url(app: tauri::AppHandle, url: String) {
 /// đứng /reel/ trên máy bố 17/12) — Android WebView chỉ nhận lệnh
 /// điều hướng ở UI thread.
 fn navigate_to_login(app: &tauri::AppHandle) -> Result<(), String> {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs()).unwrap_or(0);
+    LOGIN_GRACE_UNTIL.store(now + 60, std::sync::atomic::Ordering::SeqCst);
+    nav_log_push(app, "open_login".to_string());
     let app2 = app.clone();
     app.run_on_main_thread(move || {
-        if let Some(window) = app2.get_webview_window("main") {
-            match "https://touch.facebook.com/login/".parse() {
-                Ok(url) => {
-                    if let Err(e) = window.navigate(url) {
-                        eprintln!("[VN Reel] navigate login lỗi: {e}");
-                    }
-                }
-                Err(e) => eprintln!("[VN Reel] URL login không hợp lệ: {e}"),
-            }
+        // Kết quả navigate đẩy ngược xuống stamp: invoke ok trước đây
+        // chỉ nghĩa là đã xếp hàng main thread, lỗi navigate chỉ vào
+        // eprintln không ai thấy (login4).
+        let report = |window: &WebviewWindow, msg: String| {
+            eprintln!("[VN Reel] {msg}");
+            let _ = window.eval(&format!(
+                "window.__vnReelLoginNav = {msg:?}; var e=document.getElementById('vn-reel-stamp'); if(e) e.textContent += ' · ' + window.__vnReelLoginNav;"
+            ));
+        };
+        match app2.get_webview_window("main") {
+            Some(window) => match LOGIN_URL.parse() {
+                Ok(url) => match window.navigate(url) {
+                    Ok(()) => report(&window, "navigate m-login ok".to_string()),
+                    Err(e) => report(&window, format!("navigate m-login lỗi: {e}")),
+                },
+                Err(e) => report(&window, format!("URL login không hợp lệ: {e}")),
+            },
+            None => eprintln!("[VN Reel] navigate login: không có cửa sổ main"),
         }
     })
     .map_err(|e| e.to_string())
@@ -804,7 +852,8 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
         open_external_url(app.clone(), url.to_string());
         return false;
     }
-    if facebook_path_allowed(url.path()) {
+    nav_log_push(app, format!("{host}{}", url.path()));
+    if facebook_path_allowed(url.path()) || login_grace_active() {
         return true;
     }
     if let Some(window) = app.get_webview_window("main") {
@@ -1418,6 +1467,7 @@ pub fn run() {
                 let host = url.host_str().unwrap_or("");
                 if host == "facebook.com" || host.ends_with(".facebook.com") {
                     AUTO_RETRIED.store(false, std::sync::atomic::Ordering::SeqCst);
+                    nav_log_push(window.app_handle(), format!("loaded {host}{}", url.path()));
                     return;
                 }
                 // Trang lỗi kết nối của WebView (chrome-error://…):
