@@ -699,6 +699,21 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
                     apply_settings_to_page(&window);
                 }
             }
+            "/login" => {
+                // Nút Đăng nhập mobile gọi cầu native này: Rust tự
+                // điều hướng WebView sang trang login touch, không
+                // phụ thuộc JS trang Facebook (bố bấm nút đăng nhập
+                // trên tường không ăn, 17/12). Chạy trên thread riêng
+                // tránh reentrancy trong callback điều hướng Android.
+                let app2 = app.clone();
+                std::thread::spawn(move || {
+                    if let Some(window) = app2.get_webview_window("main") {
+                        if let Ok(url) = "https://touch.facebook.com/login/".parse() {
+                            let _ = window.navigate(url);
+                        }
+                    }
+                });
+            }
             "/retry" => {
                 // Nút Thử lại trên trang lỗi thân thiện của app.
                 if let Some(window) = app.get_webview_window("main") {

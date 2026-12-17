@@ -32,6 +32,43 @@
   // Đăng nhập mobile đi thẳng trang login touch trong WebView, không
   // qua nút/deep-link của Facebook (tường đăng nhập bấm không ăn).
   var LOGIN_URL = 'https://touch.facebook.com/login/';
+  // Chẩn đoán nhìn thấy được (bố test máy thật 17/12: bấm Đăng nhập
+  // không ăn mà không biết handler có chạy/đúng bản mới không): stamp
+  // nhỏ góc dưới trái hiện phiên bản + mốc build + đường dẫn hiện tại,
+  // toast khi bấm Đăng nhập. Đổi stamp mỗi lượt sửa đăng nhập.
+  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-1950-login2';
+  function ensureBuildStamp() {
+    if (!IS_MOBILE || !document.body) return;
+    var el = document.getElementById('vn-reel-stamp');
+    if (!el) {
+      el = document.createElement('div');
+      el.id = 'vn-reel-stamp';
+      el.style.cssText = 'position:fixed;left:8px;bottom:calc(var(--vnreel-safe-bottom, 0px) + 6px);' +
+        'z-index:2147483647;background:rgba(0,0,0,.55);color:rgba(255,255,255,.85);' +
+        'padding:2px 7px;border-radius:6px;font:10px system-ui,sans-serif;' +
+        'pointer-events:none;white-space:nowrap;';
+      document.body.appendChild(el);
+    }
+    el.textContent = BUILD_STAMP + ' · ' + location.pathname;
+  }
+  // Mở đăng nhập: ưu tiên cầu native vn-reel.invalid/login để Rust tự
+  // điều hướng WebView (không phụ thuộc JS trang Facebook); nếu sau
+  // 1,2 giây vẫn ở nguyên trang (cầu native không chạy) thì JS tự
+  // điều hướng thẳng LOGIN_URL làm dự phòng cuối.
+  var loginNavAt = 0;
+  function openLogin() {
+    var now = Date.now();
+    if (now - loginNavAt < 1500) return; // chống bấm đúp
+    loginNavAt = now;
+    if (window.__vnReelToast) window.__vnReelToast('Đang mở đăng nhập…');
+    var fromPath = location.pathname;
+    location.href = 'https://vn-reel.invalid/login';
+    setTimeout(function () {
+      if (location.pathname === fromPath && !isAuthPath()) {
+        location.href = LOGIN_URL;
+      }
+    }, 1200);
+  }
   // Mobile mặc định BẬT ẩn caption + nút tương tác cho sạch (bố dặn
   // 17/12): Rust gửi null khi chưa từng chọn, chỉ tắt khi đã lưu false.
   function mobileHideCaption() { return settings.mobileHideCaption !== false; }
@@ -443,8 +480,10 @@
     loginWallActive = found.wall;
     if (!found.wall) return false;
     // Gỡ mọi lớp phủ chắn chạm, chỉ giữ nút Đăng nhập của app.
+    // KHÔNG gỡ toast/stamp chẩn đoán: toast pointer-events:none, gỡ
+    // mỗi tick là bố bấm Đăng nhập không thấy phản hồi gì.
     ['vn-reel-tools', 'vn-reel-donate', 'vn-reel-bookmarks',
-     'vn-reel-safe-top', 'vn-reel-safe-bottom', 'vn-reel-toast'].forEach(function (id) {
+     'vn-reel-safe-top', 'vn-reel-safe-bottom'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
@@ -468,14 +507,14 @@
       document.body.appendChild(btn);
     }
     btn.href = LOGIN_URL;
-    if (!btn.__vnReelLoginBound) {
-      btn.__vnReelLoginBound = true;
-      btn.addEventListener('click', function (e) {
-        e.preventDefault();
-        e.stopPropagation();
-        location.href = LOGIN_URL;
-      }, true);
-    }
+    // Gán onclick MỚI mỗi lượt ensure (không cờ bound một lần): nút bị
+    // Facebook gỡ/tạo lại hay handler cũ mất thì lượt tick sau gắn lại
+    // ngay, không còn cảnh nút hiện mà bấm chết lặng.
+    btn.onclick = function (e) {
+      e.preventDefault();
+      e.stopPropagation();
+      openLogin();
+    };
     return btn;
   }
   // Intercept mọi nút đăng nhập của Facebook khi chưa ở trang auth:
@@ -495,7 +534,7 @@
       e.preventDefault();
       e.stopPropagation();
       e.stopImmediatePropagation();
-      location.href = LOGIN_URL;
+      openLogin();
     }
   }, true);
   function visibleRect(el) {
@@ -1791,6 +1830,7 @@
 
   function tick() {
     ensureStyle();
+    ensureBuildStamp();
     if (IS_MOBILE && isAuthPath()) { removeAppOverlaysForAuth(); return; }
     if (IS_MOBILE && handleLoginWall()) { guardPath(); return; }
     ensureButtons();
