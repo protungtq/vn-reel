@@ -25,6 +25,14 @@ const REELS_URL: &str = "https://touch.facebook.com/reel/";
 const REELS_URL: &str = "https://www.facebook.com/reel/";
 const WEBSITE: &str = "https://so1.asia";
 const DONATE_URL: &str = "https://donate.so1.asia";
+// Trang lỗi thân thiện khi WebView không kết nối được Facebook
+// ("refused to connect" bố báo 17/12 trong khi Edge/Chrome vào bình
+// thường): nút Thử lại + Xóa cache gọi về Rust qua host nội bộ.
+const ERROR_PAGE: &str = "data:text/html;charset=utf-8,%3Cbody style='font-family:Segoe UI,sans-serif;background:%23111827;color:%23f9fafb;display:flex;align-items:center;justify-content:center;height:100vh;margin:0'%3E%3Cdiv style='text-align:center;max-width:420px;padding:24px'%3E%3Ch2%3EChưa kết nối được Facebook%3C/h2%3E%3Cp style='color:%23d1d5db;line-height:1.6'%3EMạng hoặc bộ nhớ đệm của app đang có vấn đề. Bố thử lại, hoặc xóa cache rồi tải lại nhé. Đăng nhập vẫn được giữ nguyên.%3C/p%3E%3Cp%3E%3Ca href='https://vn-reel.invalid/retry' style='background:%23dc2626;color:white;padding:10px 22px;border-radius:8px;text-decoration:none;font-weight:600'%3EThử lại%3C/a%3E %3Ca href='https://vn-reel.invalid/clear-cache' style='background:%23374151;color:white;padding:10px 22px;border-radius:8px;text-decoration:none;font-weight:600'%3EXóa cache%3C/a%3E%3C/p%3E%3C/div%3E%3C/body%3E";
+/// Đã tự thử lại 1 lần cho lượt lỗi hiện tại chưa (reset khi tải
+/// Facebook thành công).
+static AUTO_RETRIED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
 const INJECT_JS: &str = include_str!("inject.js");
 // inject.js cần biết chắc nền tảng: mobile tắt CSS giãn khung desktop
 // (áp lên feed Facebook mobile làm vỡ layout), desktop giữ nguyên.
@@ -686,6 +694,38 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
                     apply_settings_to_page(&window);
                 }
             }
+            "/retry" => {
+                // Nút Thử lại trên trang lỗi thân thiện của app.
+                if let Some(window) = app.get_webview_window("main") {
+                    if let Ok(url) = REELS_URL.parse() {
+                        let _ = window.navigate(url);
+                    }
+                }
+            }
+            "/clear-cache" => {
+                // Xóa cache WebView2 (Cache/Code Cache/GPUCache) giữ
+                // nguyên cookie đăng nhập, rồi tải lại Reels.
+                let app2 = app.clone();
+                std::thread::spawn(move || {
+                    if let Ok(base) = app2.path().app_local_data_dir() {
+                        for sub in [
+                            "EBWebView/Default/Cache",
+                            "EBWebView/Default/Code Cache",
+                            "EBWebView/Default/GPUCache",
+                            "EBWebView/GrShaderCache",
+                            "EBWebView/ShaderCache",
+                        ] {
+                            let _ = std::fs::remove_dir_all(base.join(sub));
+                        }
+                    }
+                    toast(&app2, "Đã xóa cache, đang tải lại Reels…");
+                    if let Some(window) = app2.get_webview_window("main") {
+                        if let Ok(url) = REELS_URL.parse() {
+                            let _ = window.navigate(url);
+                        }
+                    }
+                });
+            }
             "/donate" => {
                 // Nút mời cafe 🎁: mở donate.so1.asia bằng trình duyệt
                 // mặc định. URL cố định phía Rust, trang web không
@@ -1319,10 +1359,43 @@ pub fn run() {
             .min_inner_size(PORTRAIT_MIN.0, PORTRAIT_MIN.1)
             .resizable(true)
             .initialization_script(&init_script)
-            // Cookie/đăng nhập lưu bền như trình duyệt thường (không
-            // incognito) để đăng nhập Facebook một lần rồi giữ phiên.
-            .incognito(false)
-            .on_navigation(move |url| on_navigation(&nav_handle, url));
+            // KHÔNG gọi .incognito(false): mặc định WebView đã lưu
+            // cookie bền như trình duyệt thường (bản 0.1.0 chạy tốt
+            // không có dòng này). Gọi tường minh ở 0ca0f415 là thay
+            // đổi builder desktop duy nhất chạm tầng WebView2
+            // (controller options/InPrivate) và trùng mốc bố báo bản
+            // PC mới "refused to connect" trong khi bản cũ/Edge/
+            // Chrome vào bình thường — gỡ để trở lại đúng cấu hình
+            // 0.1.0, đăng nhập vẫn giữ như trước.
+            .on_navigation(move |url| on_navigation(&nav_handle, url))
+            .on_page_load(|window, payload| {
+                if payload.event() != tauri::webview::PageLoadEvent::Finished {
+                    return;
+                }
+                let url = payload.url();
+                let host = url.host_str().unwrap_or("");
+                if host == "facebook.com" || host.ends_with(".facebook.com") {
+                    AUTO_RETRIED.store(false, std::sync::atomic::Ordering::SeqCst);
+                    return;
+                }
+                // Trang lỗi kết nối của WebView (chrome-error://…):
+                // tự thử lại 1 lần sau 3 giây, vẫn lỗi thì hiện trang
+                // lỗi thân thiện của app thay màn hình "refused to
+                // connect" khó hiểu.
+                if url.scheme() == "chrome-error" || url.scheme() == "edge-error" {
+                    if !AUTO_RETRIED.swap(true, std::sync::atomic::Ordering::SeqCst) {
+                        let window2 = window.clone();
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_secs(3));
+                            if let Ok(url) = REELS_URL.parse() {
+                                let _ = window2.navigate(url);
+                            }
+                        });
+                    } else if let Ok(url) = ERROR_PAGE.parse() {
+                        let _ = window.navigate(url);
+                    }
+                }
+            });
             // Android: UA Chrome mobile (không chứa dấu "wv" của WebView)
             // để Facebook phục vụ giao diện mobile và đỡ chặn đăng nhập.
             #[cfg(mobile)]
@@ -1333,7 +1406,16 @@ pub fn run() {
             }
             #[cfg(desktop)]
             {
-                window_builder = window_builder.always_on_top(settings().always_on_top);
+                window_builder = window_builder
+                    .always_on_top(settings().always_on_top)
+                    // UA Chrome desktop hiện hành, không chứa dấu vết
+                    // WebView2/Edge (Edg/…) — mặc định WebView2 lộ
+                    // "Edg" và có thể bị Facebook đối xử khác Chrome
+                    // thật (bố báo app "refused to connect" trong khi
+                    // Edge/Chrome vào bình thường, 17/12).
+                    .user_agent(
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36",
+                    );
             }
             let window = window_builder.build()?;
 

@@ -16,10 +16,13 @@
   // toàn bộ phần đó, chỉ giữ nút gộp ⋯, nút quà 🎁, nút tải trên video
   // đang xem và đánh dấu. Rust truyền cờ platform chắc chắn nhất;
   // UA/cảm ứng+màn hẹp là dự phòng.
+  // Chỉ tin cờ platform của Rust khi đã có: PC màn hình cảm ứng +
+  // cửa sổ dọc hẹp từng có nguy cơ bị nhận nhầm mobile qua dự phòng
+  // pointer:coarse/màn hẹp, rồi guardPath kéo desktop sang
+  // touch.facebook.com. Dự phòng UA chỉ dùng khi Rust không truyền cờ.
   var IS_MOBILE = window.__vnReelPlatform === 'mobile' ||
-    /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || '') ||
-    (!!window.matchMedia && matchMedia('(pointer: coarse)').matches &&
-      Math.min(innerWidth, innerHeight) <= 820);
+    (!window.__vnReelPlatform &&
+      /Android|iPhone|iPad|iPod/i.test(navigator.userAgent || ''));
   if (IS_MOBILE) document.documentElement.classList.add('vnreel-mobile');
   // Android mở thẳng touch.facebook.com/reel/ (giao diện mobile thật,
   // khảo sát 17/12); desktop giữ www. Mọi điều hướng về nhà/reset/gác
