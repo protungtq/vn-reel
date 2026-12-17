@@ -465,6 +465,7 @@ fn set_fullscreen_mode(window: &WebviewWindow, full: bool) {
             let _ = window.hide_menu();
             let _ = window.set_decorations(false);
         }
+        #[cfg(desktop)]
         let _ = window.set_fullscreen(true);
         if let Some(app) = window.app_handle().get_webview_window("main") {
             let _ = app.eval(
@@ -472,6 +473,7 @@ fn set_fullscreen_mode(window: &WebviewWindow, full: bool) {
             );
         }
     } else {
+        #[cfg(desktop)]
         let _ = window.set_fullscreen(false);
         #[cfg(desktop)]
         {
@@ -953,6 +955,7 @@ fn copy_link_to_clipboard(app: &tauri::AppHandle, text: &str) {
         })
         .map(|s| s.success())
         .unwrap_or(false);
+    #[cfg(windows)]
     if ok {
         toast(app, "Đã copy link reel.");
     } else {
@@ -1250,7 +1253,6 @@ pub fn run() {
             .inner_size(LANDSCAPE.0, LANDSCAPE.1)
             .min_inner_size(PORTRAIT_MIN.0, PORTRAIT_MIN.1)
             .resizable(true)
-            .always_on_top(settings().always_on_top)
             .initialization_script(&init_script)
             .on_navigation(move |url| on_navigation(&nav_handle, url));
             // Android: UA Chrome mobile (không chứa dấu "wv" của WebView)
@@ -1260,6 +1262,10 @@ pub fn run() {
                 window_builder = window_builder.user_agent(
                     "Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
                 );
+            }
+            #[cfg(desktop)]
+            {
+                window_builder = window_builder.always_on_top(settings().always_on_top);
             }
             let window = window_builder.build()?;
 
