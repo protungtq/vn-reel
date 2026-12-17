@@ -26,6 +26,10 @@
   // đường dẫn đều theo host này, không kéo mobile sang www.
   var REELS_HOME = IS_MOBILE ? 'https://touch.facebook.com/reel/'
     : 'https://www.facebook.com/reel/';
+  // Mobile mặc định BẬT ẩn caption + nút tương tác cho sạch (bố dặn
+  // 17/12): Rust gửi null khi chưa từng chọn, chỉ tắt khi đã lưu false.
+  function mobileHideCaption() { return settings.mobileHideCaption !== false; }
+  function mobileHideActions() { return settings.mobileHideActions !== false; }
 
   // CSS CHỈ DESKTOP: giấu thanh trên/cột trái, giãn khung video 100vh.
   var DESKTOP_CSS = [
@@ -79,6 +83,19 @@
   // vùng an toàn, tránh chồng chéo kể cả khi chưa ẩn được thanh đó.
   var MOBILE_CSS = [
     '[data-vnreel-mobile-chrome="1"] { display: none !important; }',
+    // Chừa thanh trạng thái/điều hướng Android: app edge-to-edge nên
+    // video tràn đè giờ/pin/sóng (bố báo 17/12). Biến inset do
+    // ensureSafeArea() đo env(safe-area-inset-*) rồi ghi vào :root;
+    // dải đen cố định trên/dưới đúng chiều cao inset che phần video
+    // dưới thanh hệ thống mà không xô lệch layout/snap của feed.
+    // pointer-events:none nên không chặn chạm; nút app nằm trên dải.
+    ':root { --vnreel-safe-top: env(safe-area-inset-top, 0px); --vnreel-safe-bottom: env(safe-area-inset-bottom, 0px); }',
+    '#vn-reel-safe-top { position:fixed !important; top:0 !important; left:0 !important; right:0 !important; height:var(--vnreel-safe-top, 0px) !important; background:#000 !important; z-index:2147482000 !important; pointer-events:none !important; }',
+    '#vn-reel-safe-bottom { position:fixed !important; bottom:0 !important; left:0 !important; right:0 !important; height:var(--vnreel-safe-bottom, 0px) !important; background:#000 !important; z-index:2147482000 !important; pointer-events:none !important; }',
+    // Ẩn caption/tác giả + cột tương tác trên mobile (JS đánh dấu
+    // data-vnreel-desc/actions; tắt tùy chọn là gỡ class, hiện lại).
+    'html.vnreel-mobile.vnreel-hide-desc [data-vnreel-desc="1"] { display: none !important; }',
+    'html.vnreel-mobile.vnreel-hide-actions [data-vnreel-actions="1"] { display: none !important; }',
     // Header touch phủ đầu video bị ẩn (JS đánh dấu) thì ép feed cao
     // đúng 100dvh, bỏ đệm trên, tránh khoảng đen đầu trang/lệch snap
     // từng reel. Chỉ ép khung ngoài, không đụng thẻ video/feed item.
@@ -90,11 +107,16 @@
     '[aria-label*="tiếng" i], [aria-label*="mute" i], [aria-label*="unmute" i], [aria-label*="sound" i] { pointer-events: auto !important; }',
     // Route reel touch KHÔNG có thanh điều hướng dưới (khảo sát thật)
     // nên nút app chỉ cần tránh vùng an toàn, không nâng thừa 76px.
-    '#vn-reel-tools { bottom: calc(env(safe-area-inset-bottom, 0px) + 40px) !important; }',
-    '#vn-reel-donate { bottom: calc(env(safe-area-inset-bottom, 0px) + 40px) !important; }',
+    '#vn-reel-tools { bottom: calc(var(--vnreel-safe-bottom, 0px) + 40px) !important; }',
+    '#vn-reel-donate { bottom: calc(var(--vnreel-safe-bottom, 0px) + 40px) !important; }',
     // Header đã ẩn: nút tải lên sát góc trên phải, không che pill loa
     // ở góc trên TRÁI của giao diện touch.
-    '.fbmd-download-btn { top: 14px !important; }',
+    '.fbmd-download-btn { top: calc(var(--vnreel-safe-top, 0px) + 14px) !important; }',
+    // Chưa đăng nhập: nút Đăng nhập riêng của app cố định góc trên
+    // phải, luôn bấm được; nút tải hạ xuống dưới để không che nhau
+    // (ảnh máy thật 17/12: nút tải che chữ Đăng nhập của Facebook).
+    '#vn-reel-login { position:fixed !important; top:calc(var(--vnreel-safe-top, 0px) + 12px) !important; right:12px !important; z-index:2147483647 !important; min-height:42px !important; padding:10px 18px !important; border:0 !important; border-radius:999px !important; background:#0866ff !important; color:#fff !important; font:600 15px system-ui,sans-serif !important; text-decoration:none !important; box-shadow:0 3px 12px rgba(0,0,0,.45) !important; }',
+    'html.vnreel-login-visible .fbmd-download-btn { top:calc(var(--vnreel-safe-top, 0px) + 66px) !important; }',
     '#vn-reel-bookmarks { height: 100dvh !important; }',
     // Không chặn vuốt dọc: feed touch tự cuộn được thì để nó cuộn,
     // inject chỉ bổ sung vuốt chuyển video khi feed đứng yên.
@@ -164,20 +186,75 @@
   var CSS = COMMON_CSS.concat(IS_MOBILE ? MOBILE_CSS : DESKTOP_CSS).join('\n');
 
   function ensureStyle() {
-    if (document.getElementById('vn-reel-style')) return;
-    var s = document.createElement('style');
-    s.id = 'vn-reel-style';
-    s.textContent = CSS;
-    (document.head || document.documentElement).appendChild(s);
+    if (!document.getElementById('vn-reel-style')) {
+      var s = document.createElement('style');
+      s.id = 'vn-reel-style';
+      s.textContent = CSS;
+      (document.head || document.documentElement).appendChild(s);
+    }
+    if (IS_MOBILE) ensureSafeArea();
+  }
+
+  // Đo inset thanh hệ thống: cần viewport-fit=cover thì WebView mới
+  // báo env(safe-area-inset-*) thật; trang Facebook có thể ghi đè meta
+  // viewport nên kiểm lại mỗi lượt (rẻ). Env vẫn 0 (WebView không báo)
+  // mà app đang edge-to-edge thì dự phòng 28px cho thanh trạng thái —
+  // thà thừa một dải đen mỏng còn hơn video đè giờ/pin/sóng.
+  var lastSafeAreaAt = 0;
+  function ensureSafeArea() {
+    try {
+      var meta = document.querySelector('meta[name="viewport"]');
+      if (meta) {
+        var content = meta.getAttribute('content') || '';
+        if (!/viewport-fit\s*=\s*cover/i.test(content)) {
+          meta.setAttribute('content',
+            content.replace(/,?\s*viewport-fit\s*=[^,]*/i, '') + ', viewport-fit=cover');
+        }
+      }
+    } catch (e) { /* bỏ qua, còn dự phòng 28px */ }
+    if (!document.body) return;
+    ['vn-reel-safe-top', 'vn-reel-safe-bottom'].forEach(function (id) {
+      if (!document.getElementById(id)) {
+        var strip = document.createElement('div');
+        strip.id = id;
+        strip.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(strip);
+      }
+    });
+    var now = Date.now();
+    if (now - lastSafeAreaAt < 2000) return;
+    lastSafeAreaAt = now;
+    try {
+      var probe = document.createElement('div');
+      probe.style.cssText = 'position:fixed;top:0;left:0;width:0;visibility:hidden;' +
+        'padding-top:env(safe-area-inset-top, 0px);' +
+        'padding-bottom:env(safe-area-inset-bottom, 0px);';
+      document.body.appendChild(probe);
+      var cs = getComputedStyle(probe);
+      var top = parseFloat(cs.paddingTop) || 0;
+      var bottom = parseFloat(cs.paddingBottom) || 0;
+      probe.remove();
+      var root = document.documentElement.style;
+      root.setProperty('--vnreel-safe-top', (top > 0 ? top : 28) + 'px');
+      root.setProperty('--vnreel-safe-bottom', bottom + 'px');
+    } catch (e) { /* giữ env() trong CSS */ }
   }
 
   window.__vnReelApplySettings = function (next) {
     if (next) settings = next;
-    document.documentElement.classList.toggle('vnreel-hide-desc', !!settings.hideDescription);
-    document.documentElement.classList.toggle('vnreel-hide-actions', !!settings.hideActions);
+    // Mobile: mặc định BẬT ẩn caption/tương tác (chỉ tắt khi đã lưu
+    // false); desktop giữ lựa chọn menu Xem như cũ.
+    document.documentElement.classList.toggle('vnreel-hide-desc',
+      IS_MOBILE ? mobileHideCaption() : !!settings.hideDescription);
+    document.documentElement.classList.toggle('vnreel-hide-actions',
+      IS_MOBILE ? mobileHideActions() : !!settings.hideActions);
     // Mặc định hiện nút mời cafe; chỉ giấu khi người dùng tắt hẳn.
     document.documentElement.classList.toggle('vnreel-hide-donate', settings.showDonate === false);
-    if (IS_MOBILE) return; // mobile: feed tự nhiên, không đánh dấu/ép tốc độ
+    if (IS_MOBILE) {
+      markMobileOverlays();
+      updateMobileToggleButtons();
+      return; // mobile: không ép tốc độ/layout desktop
+    }
     if (settings.hideDescription) markDescriptions();
     if (settings.hideActions) markActions();
     applyPlaybackRate();
@@ -286,6 +363,216 @@
     return (IS_MOBILE && centerBest) ? centerBest : best;
   }
 
+  var vnReelDiag = { loginSheetHidden: 0, videosTrimmed: 0, videosRestored: 0 };
+  window.__vnReelDiag = vnReelDiag;
+  function diagLog(msg) {
+    try { console.info('[VN Reel] ' + msg); } catch (e) { /* bỏ qua */ }
+  }
+  function isAuthPath() {
+    return location.pathname.startsWith('/login') ||
+      location.pathname.startsWith('/checkpoint') ||
+      location.pathname.startsWith('/two_step_verification') ||
+      location.pathname.startsWith('/recover') ||
+      location.pathname.startsWith('/reg');
+  }
+  function removeAppOverlaysForAuth() {
+    document.documentElement.classList.remove('vnreel-login-visible');
+    ['vn-reel-login', 'vn-reel-tools', 'vn-reel-donate'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    document.querySelectorAll('.fbmd-download-btn').forEach(function (b) { b.remove(); });
+  }
+  function visibleRect(el) {
+    var r = el.getBoundingClientRect();
+    return (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight) ? r : null;
+  }
+  function loginHrefFrom(el) {
+    var a = el && el.closest ? el.closest('a[href]') : null;
+    if (a) {
+      try {
+        var u = new URL(a.href, location.href);
+        if ((u.hostname === 'facebook.com' || u.hostname.endsWith('.facebook.com')) &&
+            u.pathname.startsWith('/login')) return u.href;
+      } catch (e) { /* dùng mặc định dưới */ }
+    }
+    return 'https://touch.facebook.com/login/';
+  }
+  // Sheet đáy "Tận hưởng trải nghiệm trọn vẹn / Mở ứng dụng / Đăng
+  // nhập" chắn nửa màn hình khi chưa đăng nhập (ảnh máy thật 17/12):
+  // nhận diện theo text, leo ancestor chọn sheet rộng gần hết màn,
+  // sát đáy, chứa Mở ứng dụng, không chứa video. Ẩn sheet nhưng vẫn
+  // giữ đường đăng nhập bằng nút riêng cố định góc trên phải.
+  function hideLoginUpsellSheet() {
+    if (!document.body || !document.createTreeWalker) return null;
+    var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+    var seeds = [];
+    var node;
+    while ((node = walker.nextNode()) && seeds.length < 8) {
+      var t = (node.nodeValue || '').replace(/\s+/g, ' ').trim();
+      if (/tận hưởng trải nghiệm trọn vẹn|enjoy the full experience/i.test(t)) {
+        if (node.parentElement) seeds.push(node.parentElement);
+      }
+    }
+    // Dự phòng: nút Mở ứng dụng ở nửa dưới màn hình.
+    document.querySelectorAll('a, button, [role="button"]').forEach(function (el) {
+      if (el.id === 'vn-reel-login') return;
+      var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (!/^(mở ứng dụng|open app|use app|get app)$/i.test(text)) return;
+      var r = visibleRect(el);
+      if (r && r.top > innerHeight * 0.45) seeds.push(el);
+    });
+    var best = null;
+    var loginHref = null;
+    seeds.forEach(function (seed) {
+      var el = seed;
+      for (var up = 0; up < 10 && el && el !== document.body; up++) {
+        if (el.querySelector && el.querySelector('video')) break;
+        var r = el.getBoundingClientRect();
+        var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+        if (r.width >= innerWidth * 0.88 && r.bottom >= innerHeight - 24 &&
+            r.height >= 150 && r.height <= innerHeight * 0.72 &&
+            /mở ứng dụng|open app|use app|get app/i.test(text)) {
+          best = el; // khối cao nhất còn thỏa, vẫn không chứa video
+          var login = el.querySelector('a[href*="/login"], button, [role="button"]');
+          if (login && /đăng nhập|log in|sign in/i.test(login.textContent || '')) {
+            loginHref = loginHrefFrom(login);
+          }
+        }
+        el = el.parentElement;
+      }
+    });
+    if (best && best.getAttribute('data-vnreel-mobile-chrome') !== '1') {
+      best.setAttribute('data-vnreel-mobile-chrome', '1');
+      best.style.setProperty('display', 'none', 'important');
+      vnReelDiag.loginSheetHidden++;
+      diagLog('đã ẩn sheet mời mở ứng dụng');
+    }
+    return best ? (loginHref || 'https://touch.facebook.com/login/') : null;
+  }
+  function ensureMobileLoginButton() {
+    if (!IS_MOBILE || isAuthPath()) return;
+    var sheetHref = hideLoginUpsellSheet();
+    var topLogin = null;
+    document.querySelectorAll('a, button, [role="button"]').forEach(function (el) {
+      if (topLogin || el.id === 'vn-reel-login') return;
+      if (el.closest('#vn-reel-tools, #vn-reel-donate, #vn-reel-bookmarks')) return;
+      if (el.closest('[data-vnreel-mobile-chrome="1"]')) return;
+      var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      var label = (el.getAttribute('aria-label') || '').trim();
+      if (!/^(đăng nhập|log in|sign in)$/i.test(text) &&
+          !/^(đăng nhập|log in|sign in)$/i.test(label)) return;
+      var r = visibleRect(el);
+      if (r && r.top < 160) topLogin = el;
+    });
+    if (!sheetHref && !topLogin) {
+      document.documentElement.classList.remove('vnreel-login-visible');
+      var old = document.getElementById('vn-reel-login');
+      if (old) old.remove();
+      return;
+    }
+    document.documentElement.classList.add('vnreel-login-visible');
+    // Ẩn wordmark facebook góc trên trái (chỉ khối nhỏ chứa đúng chữ
+    // đó, không chứa Đăng nhập/video) để khỏi chồng thanh trạng thái.
+    document.querySelectorAll('a, span, div, [aria-label]').forEach(function (el) {
+      if (el.closest('#vn-reel-tools, #vn-reel-donate, #vn-reel-login')) return;
+      var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      var label = (el.getAttribute('aria-label') || '').trim();
+      if (!/^facebook$/i.test(text) && !/^facebook$/i.test(label)) return;
+      if (el.querySelector && el.querySelector('video, a[href*="/login"]')) return;
+      var r = visibleRect(el);
+      if (r && r.left < 24 && r.top < 90 && r.width <= 220 && r.height <= 64) {
+        el.setAttribute('data-vnreel-mobile-chrome', '1');
+        el.style.setProperty('display', 'none', 'important');
+      }
+    });
+    if (!document.body) return;
+    var btn = document.getElementById('vn-reel-login');
+    if (!btn) {
+      btn = document.createElement('a');
+      btn.id = 'vn-reel-login';
+      btn.textContent = 'Đăng nhập';
+      btn.setAttribute('aria-label', 'Đăng nhập Facebook');
+      document.body.appendChild(btn);
+    }
+    btn.href = sheetHref || loginHrefFrom(topLogin);
+  }
+
+  // Giảm bộ nhớ Android: feed touch nạp sẵn nhiều reel, mỗi video giữ
+  // decoder/buffer riêng dễ bị hệ thống giết app. Chỉ giữ video đang
+  // xem ±1; video xa hơn tạm dừng, preload=none và gỡ src (lưu lại để
+  // khôi phục khi vuốt tới gần). Không đụng video đang xem.
+  var trimmedVideos = new WeakMap();
+  var lastTrimAt = 0;
+  function trimOffscreenVideos() {
+    if (!IS_MOBILE || isAuthPath()) return;
+    var now = Date.now();
+    if (now - lastTrimAt < 1800) return;
+    lastTrimAt = now;
+    var vids = Array.prototype.slice.call(document.querySelectorAll('video'));
+    if (vids.length <= 3) return;
+    var cur = currentVideo();
+    var curIdx = cur ? vids.indexOf(cur) : 0;
+    vids.forEach(function (v, idx) {
+      var dist = Math.abs(idx - curIdx);
+      var r = v.getBoundingClientRect();
+      var farAway = r.bottom < -innerHeight * 0.6 || r.top > innerHeight * 1.6;
+      if (dist <= 1) {
+        var saved = trimmedVideos.get(v);
+        if (saved) {
+          trimmedVideos.delete(v);
+          try {
+            if (saved.src && !v.getAttribute('src')) v.setAttribute('src', saved.src);
+            v.preload = saved.preload || 'metadata';
+            if (saved.src) v.load();
+            vnReelDiag.videosRestored++;
+          } catch (e) { /* Facebook tự nạp lại khi vuốt tới */ }
+        }
+        return;
+      }
+      try { if (!v.paused) v.pause(); } catch (e) { /* bỏ qua */ }
+      if (!farAway) return;
+      if (!trimmedVideos.has(v)) {
+        trimmedVideos.set(v, {
+          src: v.getAttribute('src') || '',
+          preload: v.preload || ''
+        });
+      }
+      try {
+        v.preload = 'none';
+        if (v.getAttribute('src')) {
+          v.removeAttribute('src');
+          v.load(); // nhả buffer/decoder của video xa
+          vnReelDiag.videosTrimmed++;
+        }
+      } catch (e) { /* bỏ qua, đã pause là chính */ }
+    });
+  }
+
+  // Gộp mọi quét DOM mobile vào một lịch duy nhất có debounce + trần
+  // chờ: MutationObserver của feed bắn liên tục, quét toàn trang mỗi
+  // lần là nguyên nhân giật/nóng máy. Tối đa ~1 lượt/900ms.
+  var mobileMaintTimer = null;
+  var mobileMaintFirstAt = 0;
+  function scheduleMobileMaintenance() {
+    if (!IS_MOBILE) return;
+    var now = Date.now();
+    if (!mobileMaintFirstAt) mobileMaintFirstAt = now;
+    if (mobileMaintTimer) clearTimeout(mobileMaintTimer);
+    var delay = (now - mobileMaintFirstAt > 1800) ? 0 : 700;
+    mobileMaintTimer = setTimeout(function () {
+      mobileMaintTimer = null;
+      mobileMaintFirstAt = 0;
+      ensureStyle();
+      if (isAuthPath()) { removeAppOverlaysForAuth(); return; }
+      ensureButtons();
+      hideMobileChrome();
+      markMobileOverlays();
+      scanVideos();
+      trimOffscreenVideos();
+    }, delay);
+  }
+
   // Mobile: ẩn chrome thừa của Facebook mobile mà không đụng layout
   // feed — banner/nút "Mở ứng dụng", header trên (chỉ khi không chứa
   // nút Đăng nhập, kẻo khóa luôn đường đăng nhập), thanh điều hướng
@@ -297,13 +584,10 @@
     if (!IS_MOBILE) return;
     // Tiết lưu: quét DOM + getComputedStyle mỗi tick 800ms dễ giật video.
     var nowMs = Date.now();
-    if (nowMs - lastHideChromeAt < 1200) return;
+    if (nowMs - lastHideChromeAt < 2000) return;
     lastHideChromeAt = nowMs;
-    if (location.pathname.startsWith('/login') ||
-        location.pathname.startsWith('/checkpoint') ||
-        location.pathname.startsWith('/two_step_verification') ||
-        location.pathname.startsWith('/recover') ||
-        location.pathname.startsWith('/reg')) return;
+    if (isAuthPath()) { removeAppOverlaysForAuth(); return; }
+    ensureMobileLoginButton();
     function mark(el) {
       el.setAttribute('data-vnreel-mobile-chrome', '1');
       el.style.setProperty('display', 'none', 'important');
@@ -422,6 +706,123 @@
         }
       }
     });
+  }
+
+
+  // Ẩn caption + cột tương tác trên mobile (mặc định BẬT, bật/tắt ở
+  // nút gộp ⋯): chỉ ĐÁNH DẤU data-vnreel-desc/actions, CSS theo class
+  // trên <html> quyết định ẩn/hiện nên tắt tùy chọn là hiện lại ngay,
+  // không cần gỡ dấu. Nhận diện theo aria-label khảo sát thật 17/12:
+  // "Thích thước phim của…", "Bình luận về thước phim của…", "Chia sẻ
+  // thước phim của…", "Lựa chọn khác cho thước phim của…", "Chọn một
+  // cảm xúc" (+ nhãn tiếng Anh dự phòng). KHÔNG đụng pill loa, nút
+  // ẩn cuộn video tiếp/trước (vuốt cần), nút của app, panel bình luận.
+  var MOBILE_ACTION_RE = /^(thích thước phim|bình luận về thước phim|chia sẻ thước phim|lựa chọn khác cho thước phim|chọn một cảm xúc|like\b.*\b(reel|video)|comment\b.*\b(reel|video)|share\b.*\b(reel|video)|more options\b.*\b(reel|video)|choose a reaction)/i;
+  function isMobileActionButton(el) {
+    var label = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+    if (/tiếng|mute|unmute|sound|cuộn sang video|cuộn về video|scroll to (the )?(next|previous)/i.test(label)) return false;
+    return MOBILE_ACTION_RE.test(label);
+  }
+  function inAppOverlay(el) {
+    return !!el.closest('#vn-reel-tools, #vn-reel-donate, #vn-reel-bookmarks, ' +
+      '#vn-reel-login, .fbmd-download-btn, [role="dialog"]');
+  }
+  function markMobileActions() {
+    document.querySelectorAll('button, [role="button"], a[href]').forEach(function (el) {
+      if (inAppOverlay(el) || !isMobileActionButton(el)) return;
+      // Leo lên khối rail item (icon + số đếm) nhưng dừng trước khối
+      // chứa video/nút tương tác khác để không giấu cả cột lẫn caption.
+      var node = el;
+      for (var up = 0; up < 4 && node.parentElement; up++) {
+        var par = node.parentElement;
+        if (par.querySelector('video')) break;
+        var pr = par.getBoundingClientRect();
+        if (pr.width > 120 || pr.height > 150) break;
+        var others = 0;
+        par.querySelectorAll('button, [role="button"]').forEach(function (n) {
+          if (n !== el && isMobileActionButton(n)) others++;
+        });
+        if (others) break;
+        node = par;
+      }
+      node.setAttribute('data-vnreel-actions', '1');
+    });
+  }
+  // Khối caption: mỏ neo là nút Theo dõi/Đang theo dõi + dòng caption
+  // "… xem thêm". Leo ancestor chọn khối cao nhất còn thỏa: không chứa
+  // video, không chứa nút tương tác/pill loa/nút app, cao <= 240px —
+  // thường gom đúng avatar + tên tác giả + Theo dõi + caption đáy.
+  function markCaptionFrom(anchor) {
+    var node = anchor, best = null;
+    for (var up = 0; up < 8 && node; up++) {
+      if (node === document.body || node === document.documentElement) break;
+      if (node.querySelector && node.querySelector('video')) break;
+      if (node.querySelector && node.querySelector(
+          '#vn-reel-tools, #vn-reel-donate, #vn-reel-login')) break;
+      var hasAction = false;
+      if (node.querySelectorAll) {
+        node.querySelectorAll('button, [role="button"]').forEach(function (n) {
+          if (isMobileActionButton(n)) hasAction = true;
+        });
+      }
+      if (hasAction) break;
+      var r = node.getBoundingClientRect();
+      if (r.height > 240) break; // tổ tiên trên chỉ cao thêm
+      if (r.width >= innerWidth * 0.35 && r.height >= 24) best = node;
+      node = node.parentElement;
+    }
+    if (best) best.setAttribute('data-vnreel-desc', '1');
+    else anchor.setAttribute('data-vnreel-desc', '1');
+  }
+  function markMobileCaptions() {
+    document.querySelectorAll('button, [role="button"], a[href]').forEach(function (el) {
+      if (inAppOverlay(el)) return;
+      var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      var label = (el.getAttribute('aria-label') || '').replace(/\s+/g, ' ').trim();
+      if (/^(theo dõi|đang theo dõi|follow|following)\b/i.test(text) ||
+          /^(theo dõi|đang theo dõi|follow|following)\b/i.test(label)) {
+        markCaptionFrom(el);
+      }
+    });
+    // Caption đứng riêng không kèm nút Theo dõi trong cùng khối:
+    // dòng chữ kết thúc "xem thêm"/"See more" ở nửa dưới màn hình.
+    document.querySelectorAll('div, span').forEach(function (el) {
+      if (el.childElementCount > 3 || inAppOverlay(el)) return;
+      if (el.closest('[data-vnreel-desc="1"]')) return;
+      var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (text.length < 12 || text.length > 400) return;
+      if (!/(xem thêm|see more)$/i.test(text)) return;
+      var r = el.getBoundingClientRect();
+      if (!r.width || r.top < innerHeight * 0.45 || r.left > innerWidth * 0.6) return;
+      markCaptionFrom(el);
+    });
+  }
+  var lastMarkMobileAt = 0;
+  function markMobileOverlays() {
+    if (!IS_MOBILE || isAuthPath()) return;
+    if (!mobileHideCaption() && !mobileHideActions()) return;
+    var now = Date.now();
+    if (now - lastMarkMobileAt < 900) return;
+    lastMarkMobileAt = now;
+    if (mobileHideActions()) markMobileActions();
+    if (mobileHideCaption()) markMobileCaptions();
+  }
+  // Nhãn hai nút bật/tắt trong nút gộp mobile theo trạng thái hiện tại.
+  function updateMobileToggleButtons() {
+    var cap = document.getElementById('vn-reel-caption-label');
+    if (cap) cap.textContent = 'Ẩn caption: ' + (mobileHideCaption() ? 'Bật' : 'Tắt');
+    var act = document.getElementById('vn-reel-actions-label');
+    if (act) act.textContent = 'Ẩn nút tương tác: ' + (mobileHideActions() ? 'Bật' : 'Tắt');
+  }
+  function toggleMobileCaption() {
+    settings.mobileHideCaption = !mobileHideCaption();
+    window.__vnReelApplySettings(settings);
+    control('toggle-mobile-caption'); // Rust lưu bền + áp lại chính thức
+  }
+  function toggleMobileActions() {
+    settings.mobileHideActions = !mobileHideActions();
+    window.__vnReelApplySettings(settings);
+    control('toggle-mobile-actions');
   }
 
   // Giấu cột trái thừa của trang Reels (chữ "Reels" + Dành cho bạn/Đang
@@ -1163,7 +1564,7 @@
       main.title = toolsOpen ? 'Thu gọn công cụ' : 'Công cụ VN Reel';
       main.setAttribute('aria-expanded', toolsOpen ? 'true' : 'false');
     }
-    if (toolsOpen) updateMuteButton();
+    if (toolsOpen) { updateMuteButton(); updateMobileToggleButtons(); }
   }
   // Nút mời cafe hình hộp quà 🎁 góc dưới trái (bố dặn 17/12): bấm mở trình
   // duyệt mặc định tới donate.so1.asia qua Rust (host nội bộ, URL cố
@@ -1179,14 +1580,15 @@
     b.onclick = function (e) {
       e.preventDefault();
       e.stopPropagation();
+      // Tạm dừng video trước khi mở trình duyệt ngoài: giảm bộ nhớ,
+      // tránh Android giết app khi chuyển sang Chrome (crash 17/12).
+      try { var v = currentVideo(); if (v && !v.paused) v.pause(); } catch (err) { /* bỏ qua */ }
       control('donate');
     };
     document.body.appendChild(b);
   }
   function ensureButtons() {
-    if (location.pathname.startsWith('/login') ||
-        location.pathname.startsWith('/checkpoint') ||
-        location.pathname.startsWith('/two_step_verification')) return;
+    if (isAuthPath()) { removeAppOverlaysForAuth(); return; }
     ensureDonateButton();
     if (document.getElementById('vn-reel-tools')) return;
     if (!document.body) return;
@@ -1205,14 +1607,22 @@
       function () { window.__vnReelBookmarkCurrent(); }],
      ['\uD83D\uDD16', 'Video đã đánh dấu', 'Mở danh sách video đã đánh dấu',
       function () { window.__vnReelOpenBookmarks(); }],
+     ['\uD83D\uDCAC', 'Ẩn caption', 'Ẩn/hiện caption và tên tác giả',
+      toggleMobileCaption,
+      'vn-reel-caption-btn', 'vn-reel-caption-icon', 'vn-reel-caption-label', true],
+     ['\u2764', 'Ẩn nút tương tác', 'Ẩn/hiện Thích, Bình luận, Chia sẻ',
+      toggleMobileActions,
+      'vn-reel-actions-btn', 'vn-reel-actions-icon', 'vn-reel-actions-label', true],
      ['\u27F3', 'Xoay ngang/dọc', 'Xoay ngang/dọc (Ctrl+O)',
       function () { control('rotate'); }],
      ['\u26F6', 'Toàn màn hình', 'Toàn màn hình (F / F11)',
       function () { control('fullscreen'); }]]
     // Mobile không có xoay cửa sổ/toàn màn hình kiểu desktop: bỏ 2 nút
-    // đó khỏi menu gộp, giữ Quay lại/Về Reels/loa/tải/đánh dấu/danh sách.
+    // đó khỏi menu gộp. Ngược lại 2 nút ẩn caption/tương tác chỉ có
+    // trên mobile (desktop đã có menu Xem).
     .filter(function (cfg) {
-      return !IS_MOBILE || (cfg[1] !== 'Xoay ngang/dọc' && cfg[1] !== 'Toàn màn hình');
+      if (IS_MOBILE) return cfg[1] !== 'Xoay ngang/dọc' && cfg[1] !== 'Toàn màn hình';
+      return cfg[1] !== 'Ẩn caption' && cfg[1] !== 'Ẩn nút tương tác';
     })
     .forEach(function (cfg) {
       var b = document.createElement('button');
@@ -1273,7 +1683,7 @@
     updateMuteButton();
     scanVideos();
     guardPath();
-    if (IS_MOBILE) { hideMobileChrome(); return; }
+    if (IS_MOBILE) { hideMobileChrome(); markMobileOverlays(); trimOffscreenVideos(); return; }
     cleanupColumns();
     if (settings.hideDescription) markDescriptions();
     if (settings.hideActions) markActions();
@@ -1294,11 +1704,11 @@
       // thêm reel — observer sâu gọi hideMobileChrome (tự tiết lưu
       // 1,2s bên trong nên không quét DOM liên tục gây giật).
       if (IS_MOBILE) {
-        new MutationObserver(function () { hideMobileChrome(); })
+        new MutationObserver(function () { scheduleMobileMaintenance(); })
           .observe(document.documentElement, { childList: true, subtree: true });
       }
     } catch (e) { /* bỏ qua, CSS tĩnh vẫn áp */ }
-    setInterval(tick, 800);
+    setInterval(tick, IS_MOBILE ? 1600 : 800);
   }
   if (document.readyState === 'loading') {
     document.addEventListener('DOMContentLoaded', watch);
@@ -1667,16 +2077,14 @@
 
   var lastMobileScanAt = 0;
   function scanVideos() {
-    if (location.pathname.startsWith('/login') ||
-        location.pathname.startsWith('/checkpoint') ||
-        location.pathname.startsWith('/two_step_verification')) return;
+    if (isAuthPath()) { if (IS_MOBILE) removeAppOverlaysForAuth(); return; }
     if (IS_MOBILE) {
       // Mobile: MỘT nút tải duy nhất trên video ĐANG XEM, không gắn mọi
       // video trong feed (ảnh bố test: nút tải xếp chồng khắp màn hình).
       // Vuốt sang video khác thì nút tự chuyển theo; tiết lưu 400ms vì
       // MutationObserver bắn liên tục khi feed mobile render.
       var now = Date.now();
-      if (now - lastMobileScanAt < 400) return;
+      if (now - lastMobileScanAt < 900) return;
       lastMobileScanAt = now;
       var cur = currentVideo();
       var keep = cur ? videoButtons.get(cur) : null;
@@ -1697,7 +2105,9 @@
     });
   }
   try {
-    new MutationObserver(function () { scanVideos(); })
-      .observe(document.documentElement, { childList: true, subtree: true });
+    new MutationObserver(function () {
+      if (IS_MOBILE) scheduleMobileMaintenance();
+      else scanVideos();
+    }).observe(document.documentElement, { childList: true, subtree: true });
   } catch (e) { /* tick() vẫn quét định kỳ */ }
 })();

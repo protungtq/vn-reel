@@ -57,6 +57,14 @@ struct Settings {
     save_dir: Option<String>,
     /// Hiện nút mời cafe 🎁 góc dưới trái; mặc định hiện.
     show_donate: bool,
+    /// Mobile: ẩn caption/tác giả đáy video. None = chưa từng chọn,
+    /// mặc định BẬT ẩn cho sạch (bố dặn 17/12); Some = lựa chọn đã lưu.
+    /// Tách khỏi hide_description của desktop để mặc định hai nền
+    /// tảng khác nhau và máy đã có settings.json cũ vẫn nhận mặc định.
+    mobile_hide_caption: Option<bool>,
+    /// Mobile: ẩn cột Thích/Bình luận/Chia sẻ/Lựa chọn khác.
+    /// None = mặc định BẬT ẩn, Some = lựa chọn đã lưu.
+    mobile_hide_actions: Option<bool>,
 }
 
 impl Default for Settings {
@@ -71,6 +79,8 @@ impl Default for Settings {
             volume: 1.0,
             save_dir: None,
             show_donate: true,
+            mobile_hide_caption: None,
+            mobile_hide_actions: None,
         }
     }
 }
@@ -448,6 +458,9 @@ fn settings_js(s: &Settings) -> String {
         "hideActions": s.hide_actions,
         "volume": s.volume,
         "showDonate": s.show_donate,
+        // null = chưa chọn, inject tự hiểu mặc định BẬT ẩn trên mobile.
+        "mobileHideCaption": s.mobile_hide_caption,
+        "mobileHideActions": s.mobile_hide_actions,
     })
     .to_string()
 }
@@ -547,7 +560,25 @@ fn facebook_path_allowed(path: &str) -> bool {
         || path.starts_with("/two_step_verification")
         || path.starts_with("/recover")
         || path.starts_with("/reg")
+        || path.starts_with("/two-factor")
+        || path.starts_with("/security")
+        || path.starts_with("/identity")
+        || path.starts_with("/confirmemail")
         || path == "/"
+}
+
+/// Mở URL ngoài bằng trình duyệt hệ thống (Android intent qua opener
+/// plugin) trên THREAD RIÊNG: gọi open_url đồng bộ ngay trong callback
+/// điều hướng của WebView Android dễ treo/crash khi chuyển activity
+/// (bố báo ấn 🎁 donate treo rồi crash out 17/12). Lỗi thì báo toast
+/// nhẹ trong app, tuyệt đối không điều hướng WebView Reels đi.
+fn open_external_url(app: tauri::AppHandle, url: String) {
+    std::thread::spawn(move || {
+        if let Err(e) = app.opener().open_url(&url, None::<&str>) {
+            eprintln!("[VN Reel] không mở được trình duyệt ngoài: {e}");
+            toast(&app, "Không mở được trình duyệt ngoài, bố thử lại sau nhé.");
+        }
+    });
 }
 
 /// Quyết định điều hướng: true = cho đi trong webview.
@@ -636,11 +667,30 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
                 }
             }
             "/bookmark-clear" => clear_bookmarks(app),
+            "/toggle-mobile-caption" => {
+                // Nút gộp mobile: đảo lựa chọn ẩn caption (chưa chọn =
+                // đang bật mặc định nên lần bấm đầu là tắt), lưu bền
+                // rồi áp lại xuống trang.
+                update_settings(|s| {
+                    s.mobile_hide_caption = Some(!s.mobile_hide_caption.unwrap_or(true));
+                });
+                if let Some(window) = app.get_webview_window("main") {
+                    apply_settings_to_page(&window);
+                }
+            }
+            "/toggle-mobile-actions" => {
+                update_settings(|s| {
+                    s.mobile_hide_actions = Some(!s.mobile_hide_actions.unwrap_or(true));
+                });
+                if let Some(window) = app.get_webview_window("main") {
+                    apply_settings_to_page(&window);
+                }
+            }
             "/donate" => {
                 // Nút mời cafe 🎁: mở donate.so1.asia bằng trình duyệt
                 // mặc định. URL cố định phía Rust, trang web không
                 // truyền được địa chỉ tùy ý qua cầu nối này.
-                let _ = app.opener().open_url(DONATE_URL, None::<&str>);
+                open_external_url(app.clone(), DONATE_URL.to_string());
             }
             "/copy" => {
                 // Dự phòng khi clipboard API trong trang bị chặn: Rust
@@ -670,7 +720,7 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
     }
     let is_facebook = host == "facebook.com" || host.ends_with(".facebook.com");
     if !is_facebook {
-        let _ = app.opener().open_url(url.as_str(), None::<&str>);
+        open_external_url(app.clone(), url.to_string());
         return false;
     }
     if facebook_path_allowed(url.path()) {
@@ -871,6 +921,8 @@ fn download_media_file(
                 Ok(r) => r,
                 Err(_) => return false,
             };
+            // Stream thẳng xuống file .part (io::copy đệm nhỏ), không
+            // nạp cả video vào RAM — tránh crash bộ nhớ trên Android.
             let mut reader = resp.into_reader();
             let mut file = match std::fs::File::create(&part) {
                 Ok(f) => f,
@@ -1267,6 +1319,9 @@ pub fn run() {
             .min_inner_size(PORTRAIT_MIN.0, PORTRAIT_MIN.1)
             .resizable(true)
             .initialization_script(&init_script)
+            // Cookie/đăng nhập lưu bền như trình duyệt thường (không
+            // incognito) để đăng nhập Facebook một lần rồi giữ phiên.
+            .incognito(false)
             .on_navigation(move |url| on_navigation(&nav_handle, url));
             // Android: UA Chrome mobile (không chứa dấu "wv" của WebView)
             // để Facebook phục vụ giao diện mobile và đỡ chặn đăng nhập.
