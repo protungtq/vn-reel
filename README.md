@@ -22,15 +22,36 @@ Not affiliated with Meta.
 - **Comments**: click a video's comment icon to open the comment panel.
 - **Hide video description** (View menu, Ctrl+D): hides creator
   name/caption/hashtags for a clean screen.
+- **Hide action buttons** (View menu, Ctrl+Shift+H): clean mode — hides
+  the like/comment/share column and Facebook's up/down buttons, leaving
+  only the video; combines with hide description. Turn it off to read
+  comments.
 - **Auto next video** (View menu, Ctrl+Shift+N): scrolls to the next
   video when the current one finishes.
-- **Download current video**: floating ⬇ button, View menu, or Ctrl+S.
-  Downloads to your **Downloads** folder via
-  [yt-dlp](https://github.com/yt-dlp/yt-dlp) (fetched once into the app
-  data folder on first use; no cookies/passwords stored). Public videos
-  only; login-gated videos may fail.
+- **Playback speed** (View → Tốc độ phát menu, < > keys): 0.5×, 0.75×,
+  1×, 1.25×, 1.5×, 2×; applies to the current and following videos and
+  is remembered.
+- **Capture frame** (View menu, Ctrl+Shift+S): saves a PNG of the current
+  video frame to your Pictures folder. If Facebook blocks reading the
+  frame (cross-origin canvas) the app reports the error instead of
+  saving a broken image.
+- **Copy current reel link** (View menu, Ctrl+Shift+C).
+- **Sound**: the 🔇/🔊 button in the floating toolbar (or the M key)
+  toggles sound for the current video; **Ctrl+↑/Ctrl+↓** adjusts volume
+  (shows a percentage, remembered); Facebook's own mute button at the
+  top-right of the video stays clickable as usual.
+- **Download video**: per-video download button (top-right of the video,
+  below Facebook's mute button),
+  floating ⬇ button, View menu, or Ctrl+S. The mechanism comes from
+  TungLV's **Facebook Media Downloader** userscript: it prefers the **HD**
+  rendition via Facebook GraphQL using the app's signed-in session, falls
+  back to the player's direct URL, and saves `facebook-video-<id>.mp4`
+  straight to your **Downloads** folder. No yt-dlp, no cookies/passwords
+  stored. Note: Facebook may change the GraphQL `doc_id` in the future;
+  HD fetching may then stop working until `GRAPHQL_DOC_ID` in
+  `src-tauri/src/inject.js` is updated.
 - Other shortcuts: ↑/↓ or J/K next/previous video · Space pause/play ·
-  M mute · R reload.
+  M mute · < > playback speed · Ctrl+↑/Ctrl+↓ volume · R reload.
 - Links outside Facebook open in your system browser.
 - No updater yet (no signing key) — update by downloading a newer build
   from GitHub Releases.

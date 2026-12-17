@@ -35,6 +35,9 @@ struct Settings {
     hide_description: bool,
     auto_next: bool,
     download_disclaimer_accepted: bool,
+    playback_rate: f64,
+    hide_actions: bool,
+    volume: f64,
 }
 
 impl Default for Settings {
@@ -44,6 +47,9 @@ impl Default for Settings {
             hide_description: false,
             auto_next: false,
             download_disclaimer_accepted: false,
+            playback_rate: 1.0,
+            hide_actions: false,
+            volume: 1.0,
         }
     }
 }
@@ -97,6 +103,9 @@ fn settings_js(s: &Settings) -> String {
     serde_json::json!({
         "hideDescription": s.hide_description,
         "autoNext": s.auto_next,
+        "playbackRate": s.playback_rate,
+        "hideActions": s.hide_actions,
+        "volume": s.volume,
     })
     .to_string()
 }
@@ -177,12 +186,67 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
     if host == "vn-reel.invalid" {
         match url.path() {
             "/download" => {
-                let target = url
-                    .query_pairs()
-                    .find(|(k, _)| k == "url")
-                    .map(|(_, v)| v.into_owned())
-                    .unwrap_or_else(|| REELS_URL.to_string());
-                request_download(app.clone(), target);
+                // inject.js (cơ chế Facebook Media Downloader) đã resolve
+                // URL media HD/fallback trong trang, gửi về đây kèm tên file.
+                let mut media_url = String::new();
+                let mut filename = String::new();
+                for (k, v) in url.query_pairs() {
+                    match k.as_ref() {
+                        "url" => media_url = v.into_owned(),
+                        "name" => filename = v.into_owned(),
+                        _ => {}
+                    }
+                }
+                request_download(app.clone(), media_url, filename);
+            }
+            "/speed" => {
+                // Phím < > trong trang đổi tốc độ: lưu lại + đồng bộ dấu
+                // tích menu con Tốc độ phát.
+                for (k, v) in url.query_pairs() {
+                    if k.as_ref() == "rate" {
+                        if let Ok(rate) = v.parse::<f64>() {
+                            let rate = rate.clamp(0.25, 3.0);
+                            update_settings(|s| s.playback_rate = rate);
+                            sync_speed_checks(app, rate);
+                        }
+                    }
+                }
+            }
+            "/volume" => {
+                for (k, v) in url.query_pairs() {
+                    if k.as_ref() == "value" {
+                        if let Ok(vol) = v.parse::<f64>() {
+                            let vol = vol.clamp(0.0, 1.0);
+                            update_settings(|s| s.volume = vol);
+                        }
+                    }
+                }
+            }
+            "/capture-chunk" => {
+                // Khung hình PNG gửi từng đoạn base64 từ inject.
+                let (mut id, mut idx, mut total, mut data) =
+                    (String::new(), None, None, String::new());
+                for (k, v) in url.query_pairs() {
+                    match k.as_ref() {
+                        "id" => id = v.into_owned(),
+                        "i" => idx = v.parse::<usize>().ok(),
+                        "n" => total = v.parse::<usize>().ok(),
+                        "data" => data = v.into_owned(),
+                        _ => {}
+                    }
+                }
+                if let (Some(i), Some(n)) = (idx, total) {
+                    handle_capture_chunk(app, &id, i, n, data);
+                }
+            }
+            "/copy" => {
+                // Dự phòng khi clipboard API trong trang bị chặn: Rust
+                // copy link reel qua clip.exe của Windows.
+                for (k, v) in url.query_pairs() {
+                    if k.as_ref() == "text" {
+                        copy_link_to_clipboard(app, &v);
+                    }
+                }
             }
             _ => {
                 if let Some(window) = app.get_webview_window("main") {
@@ -228,9 +292,9 @@ fn toast(app: &tauri::AppHandle, msg: &str) {
 }
 
 /// Lần đầu bấm tải: hiện điều khoản miễn trừ, đồng ý mới tải và nhớ lựa chọn.
-fn request_download(app: tauri::AppHandle, target: String) {
+fn request_download(app: tauri::AppHandle, media_url: String, filename: String) {
     if settings().download_disclaimer_accepted {
-        start_download(app, target);
+        start_download(app, media_url, filename);
         return;
     }
     let app2 = app.clone();
@@ -244,122 +308,317 @@ fn request_download(app: tauri::AppHandle, target: String) {
         .show(move |ok| {
             if ok {
                 update_settings(|s| s.download_disclaimer_accepted = true);
-                start_download(app2, target);
+                start_download(app2, media_url, filename);
+            } else {
+                download_result(&app2, "cancelled");
             }
         });
 }
 
-fn start_download(app: tauri::AppHandle, target: String) {
-    // Chỉ tải link video Facebook.
-    let valid = Url::parse(&target)
+/// Báo kết quả tải về nút trên video (success/error/idle khi hủy).
+fn download_result(app: &tauri::AppHandle, status: &str) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.eval(&format!(
+            "window.__vnReelDownloadResult && window.__vnReelDownloadResult({})",
+            serde_json::Value::String(status.to_string())
+        ));
+    }
+}
+
+fn start_download(app: tauri::AppHandle, media_url: String, filename: String) {
+    // Chỉ tải URL media của Facebook (fbcdn / facebook.com) do inject
+    // resolve từ GraphQL HD hoặc player — không tải URL tùy ý.
+    let valid = Url::parse(&media_url)
         .map(|u| {
             let host = u.host_str().unwrap_or("");
-            (host == "facebook.com" || host.ends_with(".facebook.com"))
-                && (u.path().starts_with("/reel")
-                    || u.path().starts_with("/watch")
-                    || u.path().contains("/videos/"))
+            u.scheme() == "https"
+                && (host == "fbcdn.net"
+                    || host.ends_with(".fbcdn.net")
+                    || host == "facebook.com"
+                    || host.ends_with(".facebook.com"))
         })
         .unwrap_or(false);
     if !valid {
-        toast(&app, "Không lấy được link video đang xem để tải.");
+        toast(&app, "Không lấy được URL media của video để tải.");
+        download_result(&app, "error");
         return;
     }
     toast(&app, "Đang tải video về thư mục Download…");
     std::thread::spawn(move || {
-        let result = download_with_ytdlp(&app, &target);
-        match result {
-            Ok(()) => toast(&app, "Tải xong! Video nằm trong thư mục Download."),
-            Err(e) => toast(&app, &format!("Tải lỗi: {e}")),
+        match download_media_file(&app, &media_url, &filename) {
+            Ok(name) => {
+                toast(&app, &format!("Tải xong: {name} (thư mục Download)"));
+                download_result(&app, "ok");
+            }
+            Err(e) => {
+                toast(&app, &format!("Tải lỗi: {e}"));
+                download_result(&app, "error");
+            }
         }
     });
 }
 
-/// yt-dlp tải lần đầu vào thư mục dữ liệu app (không đóng gói binary vào
-/// repo), các lần sau dùng lại. Không lưu cookie/mật khẩu người dùng.
-fn ensure_ytdlp(app: &tauri::AppHandle) -> Result<PathBuf, String> {
-    let dir = app
-        .path()
-        .app_data_dir()
-        .map_err(|e| e.to_string())?
-        .join("bin");
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-    let exe = dir.join("yt-dlp.exe");
-    let ready = std::fs::metadata(&exe).map(|m| m.len() > 1_000_000).unwrap_or(false);
-    if ready {
-        return Ok(exe);
+/// Sanitize tên file như userscript gốc + chặn path traversal.
+fn sanitize_filename(name: &str) -> String {
+    let base = name.rsplit(['/', '\\']).next().unwrap_or("facebook-video.mp4");
+    let cleaned: String = base
+        .chars()
+        .map(|c| {
+            if matches!(c, '\\' | '/' | ':' | '*' | '?' | '"' | '<' | '>' | '|') {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.split_whitespace().collect::<Vec<_>>().join(" ");
+    let cleaned = cleaned.trim().trim_matches('.').to_string();
+    let mut name = if cleaned.is_empty() {
+        "facebook-video.mp4".to_string()
+    } else {
+        cleaned.chars().take(180).collect()
+    };
+    if !name.to_lowercase().ends_with(".mp4") {
+        name.push_str(".mp4");
     }
-    toast(app, "Lần đầu tải: đang lấy yt-dlp…");
-    let url = "https://github.com/yt-dlp/yt-dlp/releases/latest/download/yt-dlp.exe";
-    // curl.exe có sẵn trên Windows 10/11; dự phòng PowerShell.
+    name
+}
+
+/// Tải thẳng file media về thư mục Download bằng curl.exe có sẵn trên
+/// Windows 10/11 (dự phòng PowerShell). Không dùng yt-dlp, không lưu
+/// cookie/mật khẩu — URL media đã được inject lấy bằng phiên đăng nhập
+/// sẵn trong app (Facebook Media Downloader của TungLV).
+fn download_media_file(
+    app: &tauri::AppHandle,
+    media_url: &str,
+    filename: &str,
+) -> Result<String, String> {
+    let downloads = app
+        .path()
+        .download_dir()
+        .ok()
+        .or_else(|| {
+            std::env::var_os("USERPROFILE").map(|p| PathBuf::from(p).join("Downloads"))
+        })
+        .ok_or_else(|| "không tìm thấy thư mục Download".to_string())?;
+    std::fs::create_dir_all(&downloads).map_err(|e| e.to_string())?;
+
+    let filename = sanitize_filename(filename);
+    let stem = filename.trim_end_matches(".mp4").to_string();
+    let mut dest = downloads.join(&filename);
+    let mut n = 1;
+    while dest.exists() {
+        dest = downloads.join(format!("{stem} ({n}).mp4"));
+        n += 1;
+    }
+    let part = dest.with_extension("mp4.part");
+
     let curl_ok = std::process::Command::new("curl.exe")
-        .args(["-L", "--fail", "-o"])
-        .arg(&exe)
-        .arg(url)
+        .args(["-L", "--fail", "--silent", "--show-error", "-o"])
+        .arg(&part)
+        .arg(media_url)
         .status()
         .map(|s| s.success())
         .unwrap_or(false);
     if !curl_ok {
+        let _ = std::fs::remove_file(&part);
         let ps = format!(
-            "Invoke-WebRequest -Uri '{url}' -OutFile '{}'",
-            exe.display()
+            "Invoke-WebRequest -Uri '{}' -OutFile '{}'",
+            media_url.replace('\'', "''"),
+            part.display().to_string().replace('\'', "''")
         );
-        let _ = std::process::Command::new("powershell")
+        let ps_ok = std::process::Command::new("powershell")
             .args(["-NoProfile", "-Command", &ps])
-            .status();
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
+        if !ps_ok {
+            let _ = std::fs::remove_file(&part);
+            return Err("không tải được file media, kiểm tra mạng rồi thử lại".to_string());
+        }
     }
-    let ok = std::fs::metadata(&exe).map(|m| m.len() > 1_000_000).unwrap_or(false);
-    if ok {
-        Ok(exe)
-    } else {
-        Err("không tải được yt-dlp, kiểm tra mạng rồi thử lại".to_string())
+    let size = std::fs::metadata(&part).map(|m| m.len()).unwrap_or(0);
+    if size == 0 {
+        let _ = std::fs::remove_file(&part);
+        return Err("file tải về rỗng, thử lại sau".to_string());
+    }
+    std::fs::rename(&part, &dest).map_err(|e| e.to_string())?;
+    Ok(dest
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or(filename))
+}
+
+/// Đồng bộ dấu tích menu con Tốc độ phát theo tốc độ hiện tại.
+fn sync_speed_checks(app: &tauri::AppHandle, rate: f64) {
+    if let Some(checks) = app.try_state::<MenuChecks>() {
+        for (value, item) in &checks.speed {
+            let _ = item.set_checked((value - rate).abs() < 0.01);
+        }
     }
 }
 
-fn download_with_ytdlp(app: &tauri::AppHandle, target: &str) -> Result<(), String> {
-    let ytdlp = ensure_ytdlp(app)?;
-    let downloads = std::env::var_os("USERPROFILE")
-        .map(|p| PathBuf::from(p).join("Downloads"))
-        .ok_or_else(|| "không tìm thấy thư mục Download".to_string())?;
-    // Thử tối đa 2 lần, không gửi cookie (bài học VDM: cookie làm Facebook
-    // trả trang không đọc được "Cannot parse data"; video công khai tải
-    // không cookie thường được).
-    let mut last_err = String::new();
-    for _attempt in 0..2 {
-        let output = std::process::Command::new(&ytdlp)
-            .args([
-                "--no-playlist",
-                "--no-warnings",
-                "-f",
-                "best[ext=mp4]/best",
-                "-o",
-                "%(title).80s [%(id)s].%(ext)s",
-                "-P",
-            ])
-            .arg(&downloads)
-            .arg(target)
-            .output()
-            .map_err(|e| e.to_string())?;
-        if output.status.success() {
-            return Ok(());
-        }
-        last_err = String::from_utf8_lossy(&output.stderr)
-            .lines()
-            .last()
-            .unwrap_or("yt-dlp báo lỗi")
-            .trim()
-            .to_string();
+/// Copy link reel qua clip.exe (Windows). Chỉ nhận link Facebook để
+/// trang web không lạm dụng cầu nối ghi clipboard tùy ý.
+fn copy_link_to_clipboard(app: &tauri::AppHandle, text: &str) {
+    let valid = text.starts_with("https://www.facebook.com/")
+        || text.starts_with("https://facebook.com/");
+    if !valid {
+        toast(app, "Link không hợp lệ, chưa copy được.");
+        return;
     }
-    Err(if last_err.is_empty() {
-        "video có thể yêu cầu đăng nhập hoặc không còn công khai".to_string()
+    use std::io::Write;
+    let ok = std::process::Command::new("clip.exe")
+        .stdin(std::process::Stdio::piped())
+        .spawn()
+        .and_then(|mut child| {
+            // Đóng stdin (take + drop) trước khi wait, kẻo clip.exe chờ
+            // EOF mãi và treo app.
+            if let Some(mut stdin) = child.stdin.take() {
+                let _ = stdin.write_all(text.as_bytes());
+            }
+            child.wait()
+        })
+        .map(|s| s.success())
+        .unwrap_or(false);
+    if ok {
+        toast(app, "Đã copy link reel.");
     } else {
-        last_err
-    })
+        toast(app, "Chưa copy được link, thử lại sau.");
+    }
+}
+
+struct CaptureBuf {
+    total: usize,
+    chunks: std::collections::HashMap<usize, String>,
+}
+
+static CAPTURES: OnceLock<Mutex<std::collections::HashMap<String, CaptureBuf>>> = OnceLock::new();
+
+/// Nhận từng đoạn base64 của khung hình PNG từ inject, đủ đoạn thì
+/// ghép, giải mã, kiểm tra chữ ký PNG rồi lưu vào thư mục Pictures
+/// (không có thì Download). Giới hạn số đoạn/kích thước chống lạm dụng.
+fn handle_capture_chunk(app: &tauri::AppHandle, id: &str, idx: usize, total: usize, data: String) {
+    if id.is_empty()
+        || id.len() > 32
+        || !id.chars().all(|c| c.is_ascii_alphanumeric())
+        || total == 0
+        || total > 400
+        || idx >= total
+        || data.len() > 40_000
+    {
+        return;
+    }
+    let cell = CAPTURES.get_or_init(|| Mutex::new(std::collections::HashMap::new()));
+    let complete = {
+        let mut guard = cell.lock().unwrap_or_else(|e| e.into_inner());
+        if guard.len() > 4 {
+            guard.retain(|k, _| k == id);
+        }
+        let buf = guard.entry(id.to_string()).or_insert_with(|| CaptureBuf {
+            total,
+            chunks: std::collections::HashMap::new(),
+        });
+        if buf.total != total {
+            return;
+        }
+        buf.chunks.insert(idx, data);
+        if buf.chunks.len() == total {
+            let mut joined = String::new();
+            for i in 0..total {
+                match buf.chunks.get(&i) {
+                    Some(part) => joined.push_str(part),
+                    None => return,
+                }
+            }
+            guard.remove(id);
+            Some(joined)
+        } else {
+            None
+        }
+    };
+    let Some(b64) = complete else { return };
+    match decode_base64(&b64) {
+        Some(bytes) if bytes.starts_with(&[0x89, b'P', b'N', b'G']) => {
+            match save_capture(app, &bytes) {
+                Ok(name) => toast(app, &format!("Đã lưu khung hình: {name}")),
+                Err(e) => toast(app, &format!("Lưu khung hình lỗi: {e}")),
+            }
+        }
+        _ => toast(app, "Khung hình chụp được không hợp lệ, thử lại sau."),
+    }
+}
+
+fn save_capture(app: &tauri::AppHandle, bytes: &[u8]) -> Result<String, String> {
+    let dir = app
+        .path()
+        .picture_dir()
+        .ok()
+        .or_else(|| app.path().download_dir().ok())
+        .ok_or_else(|| "không tìm thấy thư mục Pictures/Download".to_string())?;
+    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+    let secs = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let stem = format!("vn-reel-frame-{secs}");
+    let mut dest = dir.join(format!("{stem}.png"));
+    let mut n = 1;
+    while dest.exists() {
+        dest = dir.join(format!("{stem} ({n}).png"));
+        n += 1;
+    }
+    std::fs::write(&dest, bytes).map_err(|e| e.to_string())?;
+    Ok(dest
+        .file_name()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_else(|| format!("{stem}.png")))
+}
+
+/// Giải mã base64 chuẩn (không thêm dependency chỉ cho việc này).
+fn decode_base64(input: &str) -> Option<Vec<u8>> {
+    fn val(c: u8) -> Option<u32> {
+        match c {
+            b'A'..=b'Z' => Some((c - b'A') as u32),
+            b'a'..=b'z' => Some((c - b'a' + 26) as u32),
+            b'0'..=b'9' => Some((c - b'0' + 52) as u32),
+            b'+' => Some(62),
+            b'/' => Some(63),
+            _ => None,
+        }
+    }
+    let bytes: Vec<u8> = input.bytes().filter(|b| !b.is_ascii_whitespace()).collect();
+    if bytes.is_empty() || bytes.len() % 4 != 0 {
+        return None;
+    }
+    let mut out = Vec::with_capacity(bytes.len() / 4 * 3);
+    for quad in bytes.chunks(4) {
+        let pad = quad.iter().filter(|&&c| c == b'=').count();
+        if pad > 2 {
+            return None;
+        }
+        let mut acc: u32 = 0;
+        for (i, &c) in quad.iter().enumerate() {
+            let v = if c == b'=' { 0 } else { val(c)? };
+            acc |= v << (18 - 6 * i);
+        }
+        out.push((acc >> 16) as u8);
+        if pad < 2 {
+            out.push((acc >> 8) as u8);
+        }
+        if pad < 1 {
+            out.push(acc as u8);
+        }
+    }
+    Some(out)
 }
 
 struct MenuChecks {
     on_top: CheckMenuItem<tauri::Wry>,
     hide_desc: CheckMenuItem<tauri::Wry>,
     auto_next: CheckMenuItem<tauri::Wry>,
+    hide_actions: CheckMenuItem<tauri::Wry>,
+    speed: Vec<(f64, CheckMenuItem<tauri::Wry>)>,
 }
 
 fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::Wry>> {
@@ -394,6 +653,34 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         .accelerator("CmdOrCtrl+Shift+N")
         .checked(s.auto_next)
         .build(app)?;
+    let hide_actions = CheckMenuItemBuilder::with_id("hide-actions", "Ẩn nút tương tác")
+        .accelerator("CmdOrCtrl+Shift+H")
+        .checked(s.hide_actions)
+        .build(app)?;
+    let capture = MenuItemBuilder::with_id("capture-frame", "Chụp khung hình")
+        .accelerator("CmdOrCtrl+Shift+S")
+        .build(app)?;
+    let copy_link = MenuItemBuilder::with_id("copy-link", "Copy link reel đang xem")
+        .accelerator("CmdOrCtrl+Shift+C")
+        .build(app)?;
+    // Menu con Tốc độ phát: dấu tích theo tốc độ đã nhớ.
+    let mut speed_items: Vec<(f64, CheckMenuItem<tauri::Wry>)> = Vec::new();
+    for rate in [0.5_f64, 0.75, 1.0, 1.25, 1.5, 2.0] {
+        let item = CheckMenuItemBuilder::with_id(
+            format!("speed-{}", (rate * 100.0) as i32),
+            format!("{rate}×"),
+        )
+        .checked((s.playback_rate - rate).abs() < 0.01)
+        .build(app)?;
+        speed_items.push((rate, item));
+    }
+    let speed_refs: Vec<&dyn tauri::menu::IsMenuItem<tauri::Wry>> = speed_items
+        .iter()
+        .map(|(_, item)| item as &dyn tauri::menu::IsMenuItem<tauri::Wry>)
+        .collect();
+    let speed_menu = SubmenuBuilder::new(app, "Tốc độ phát")
+        .items(&speed_refs)
+        .build()?;
     let about = MenuItemBuilder::with_id("about", format!("Về {APP_NAME}")).build(app)?;
     let quit = MenuItemBuilder::with_id("quit", "Thoát")
         .accelerator("CmdOrCtrl+Q")
@@ -403,11 +690,24 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         on_top: on_top.clone(),
         hide_desc: hide_desc.clone(),
         auto_next: auto_next.clone(),
+        hide_actions: hide_actions.clone(),
+        speed: speed_items,
     });
 
     let view = SubmenuBuilder::new(app, "Xem")
         .items(&[
-            &back, &home, &reload, &download, &rotate, &fullscreen, &on_top, &hide_desc,
+            &back,
+            &home,
+            &reload,
+            &download,
+            &capture,
+            &copy_link,
+            &rotate,
+            &fullscreen,
+            &speed_menu,
+            &on_top,
+            &hide_desc,
+            &hide_actions,
             &auto_next,
         ])
         .build()?;
@@ -538,6 +838,28 @@ fn main() {
                     apply_settings_to_page(&window);
                 }
             }
+            "hide-actions" => {
+                let next = update_settings(|s| s.hide_actions = !s.hide_actions);
+                if let Some(checks) = app.try_state::<MenuChecks>() {
+                    let _ = checks.hide_actions.set_checked(next.hide_actions);
+                }
+                if let Some(window) = app.get_webview_window("main") {
+                    apply_settings_to_page(&window);
+                }
+            }
+            "capture-frame" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ = window.eval(
+                        "window.__vnReelCaptureFrame && window.__vnReelCaptureFrame()",
+                    );
+                }
+            }
+            "copy-link" => {
+                if let Some(window) = app.get_webview_window("main") {
+                    let _ =
+                        window.eval("window.__vnReelCopyLink && window.__vnReelCopyLink()");
+                }
+            }
             "rotate" => {
                 if let Some(window) = app.get_webview_window("main") {
                     toggle_orientation(&window);
@@ -551,14 +873,26 @@ fn main() {
             "about" => {
                 app.dialog()
                     .message(format!(
-                        "{APP_NAME} {}\nApp chỉ để xem video Facebook Reels.\n\n{DISCLAIMER}\n\nCopyright TungTQ\n{WEBSITE}",
+                        "{APP_NAME} {}\nApp chỉ để xem video Facebook Reels.\nCơ chế tải video: Facebook Media Downloader của TungLV.\n\nPhím tắt: ↑/↓ chuyển video · Ctrl+↑/Ctrl+↓ âm lượng · < > tốc độ phát · M tắt tiếng · F/F11 toàn màn hình · Ctrl+O xoay ngang/dọc · Ctrl+T luôn nổi · Ctrl+D ẩn mô tả · Ctrl+Shift+H ẩn nút tương tác · Ctrl+Shift+N tự lướt · Ctrl+S tải video · Ctrl+Shift+S chụp khung hình · Ctrl+Shift+C copy link reel.\n\n{DISCLAIMER}\n\nCopyright TungTQ\n{WEBSITE}",
                         env!("CARGO_PKG_VERSION")
                     ))
                     .title(format!("Về {APP_NAME}"))
                     .show(|_| {});
             }
             "quit" => app.exit(0),
-            _ => {}
+            other => {
+                if let Some(raw) = other.strip_prefix("speed-") {
+                    if let Ok(percent) = raw.parse::<f64>() {
+                        let rate = (percent / 100.0).clamp(0.25, 3.0);
+                        update_settings(|s| s.playback_rate = rate);
+                        sync_speed_checks(app, rate);
+                        if let Some(window) = app.get_webview_window("main") {
+                            apply_settings_to_page(&window);
+                            toast(app, &format!("Tốc độ phát: {rate}×"));
+                        }
+                    }
+                }
+            }
         })
         .run(tauri::generate_context!())
         .expect("không khởi động được VN Reel");

@@ -23,16 +23,33 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
   như thường, đóng bằng nút X của Facebook.
 - **Ẩn mô tả video** (menu Xem, Ctrl+D): giấu tên người đăng/caption/
   hashtag cho màn hình sạch.
+- **Ẩn nút tương tác** (menu Xem, Ctrl+Shift+H): chế độ sạch — giấu cột
+  like/bình luận/chia sẻ và nút lên/xuống của Facebook, chỉ còn video;
+  kết hợp được với ẩn mô tả. Muốn xem bình luận thì tắt tùy chọn này.
 - **Tự lướt video tiếp theo** (menu Xem, Ctrl+Shift+N): phát hết video
   đang xem thì tự cuộn sang video kế.
-- **Tải video đang xem**: nút nổi ⬇ góc dưới phải, menu Xem → Tải video
-  đang xem, hoặc Ctrl+S. Video tải về thư mục **Download** bằng
-  [yt-dlp](https://github.com/yt-dlp/yt-dlp) (lần đầu app tự tải
-  `yt-dlp.exe` vào thư mục dữ liệu của app, các lần sau dùng lại; không
-  lưu cookie/mật khẩu). Chỉ tải được video công khai; video yêu cầu
-  đăng nhập/quyền riêng có thể tải lỗi.
+- **Tốc độ phát** (menu Xem → Tốc độ phát, phím < >): 0.5×, 0.75×, 1×,
+  1.25×, 1.5×, 2×; áp cho video đang xem và video tiếp theo, nhớ lựa chọn.
+- **Chụp khung hình** (menu Xem, Ctrl+Shift+S): lưu PNG khung video đang
+  phát vào thư mục Pictures. Nếu Facebook chặn đọc khung video (canvas
+  cross-origin) app sẽ báo lỗi rõ thay vì lưu ảnh hỏng.
+- **Copy link reel đang xem** (menu Xem, Ctrl+Shift+C).
+- **Âm thanh**: nút loa 🔇/🔊 trong thanh công cụ nổi góc dưới phải (hoặc
+  phím M) bật/tắt tiếng video đang xem; **Ctrl+↑/Ctrl+↓** tăng/giảm âm
+  lượng (hiện phần trăm, nhớ mức đã chọn); nút loa gốc của Facebook ở góc
+  trên phải video vẫn bấm được như thường.
+- **Tải video**: nút tải gắn ở góc trên phải từng video (dưới nút loa của
+  Facebook), nút nổi ⬇ góc
+  dưới phải, menu Xem → Tải video đang xem, hoặc Ctrl+S. Cơ chế lấy từ
+  userscript **Facebook Media Downloader** của TungLV: ưu tiên bản **HD**
+  qua GraphQL của Facebook bằng phiên đăng nhập sẵn trong app, không lấy
+  được thì fallback URL trực tiếp của player; file
+  `facebook-video-<id>.mp4` tải thẳng về thư mục **Download**. Không dùng
+  yt-dlp, không lưu cookie/mật khẩu. Lưu ý: Facebook có thể đổi `doc_id`
+  GraphQL trong tương lai, khi đó bản HD có thể ngừng lấy được cho tới khi
+  cập nhật `GRAPHQL_DOC_ID` trong `src-tauri/src/inject.js`.
 - Phím tắt khác: ↑/↓ hoặc J/K chuyển video · Space tạm dừng/phát · M tắt
-  tiếng · R tải lại.
+  tiếng · < > tốc độ phát · Ctrl+↑/Ctrl+↓ âm lượng · R tải lại.
 - Link ngoài Facebook mở bằng trình duyệt hệ thống.
 - Chưa có updater (chưa có khóa ký) — cập nhật bằng cách tải bản mới từ
   GitHub Releases.
