@@ -36,7 +36,7 @@
   // không ăn mà không biết handler có chạy/đúng bản mới không): stamp
   // nhỏ góc dưới trái hiện phiên bản + mốc build + đường dẫn hiện tại,
   // toast khi bấm Đăng nhập. Đổi stamp mỗi lượt sửa đăng nhập.
-  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2005-login3';
+  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2025-login4';
   function ensureBuildStamp() {
     if (!IS_MOBILE || !document.body) return;
     var el = document.getElementById('vn-reel-stamp');
@@ -46,7 +46,7 @@
       el.style.cssText = 'position:fixed;left:8px;bottom:calc(var(--vnreel-safe-bottom, 0px) + 6px);' +
         'z-index:2147483647;background:rgba(0,0,0,.55);color:rgba(255,255,255,.85);' +
         'padding:2px 7px;border-radius:6px;font:10px system-ui,sans-serif;' +
-        'pointer-events:none;white-space:nowrap;';
+        'pointer-events:none;white-space:normal;word-break:break-word;max-width:calc(100vw - 16px);line-height:1.35;';
       document.body.appendChild(el);
     }
     el.textContent = BUILD_STAMP + ' · ' + location.pathname +
@@ -85,7 +85,7 @@
           setLoginState('tap → invoke ok');
         }, function (err) {
           setLoginState('tap → invoke lỗi ' +
-            String(err && err.message || err).slice(0, 60));
+            String(err && err.message || err).slice(0, 160));
           throw err;
         });
       }
@@ -93,7 +93,7 @@
       return Promise.resolve();
     } catch (err) {
       setLoginState('tap → invoke lỗi ' +
-        String(err && err.message || err).slice(0, 60));
+        String(err && err.message || err).slice(0, 160));
       return Promise.reject(err);
     }
   }
@@ -105,8 +105,16 @@
     loginNavAt = now;
     setLoginState('tap');
     if (window.__vnReelToast) window.__vnReelToast('Đang mở đăng nhập…');
+    var fromPath = location.pathname;
     var p = invokeOpenLogin();
     if (p && p.catch) p.catch(function () { /* thẻ a vẫn tự đi */ });
+    // Thẻ a + invoke đều không đưa đi sau 1,2s thì assign thẳng.
+    setTimeout(function () {
+      if (location.pathname === fromPath && !isAuthPath()) {
+        setLoginState(loginState + ' → assign');
+        location.assign(LOGIN_URL);
+      }
+    }, 1200);
   }
   // Nút đăng nhập của Facebook bị intercept (deep-link/JS chết):
   // invoke trước, vắng/lỗi thì window.open _self, cuối cùng assign.
@@ -579,7 +587,7 @@
     btn.href = LOGIN_URL;
     btn.target = '_self';
     btn.rel = 'noopener';
-    btn.onclick = function () { onAppLoginTap(); };
+    btn.onclick = function (e) { e.stopPropagation(); onAppLoginTap(); };
     return btn;
   }
   // Intercept mọi nút đăng nhập của Facebook khi chưa ở trang auth:
