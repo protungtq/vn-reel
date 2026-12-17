@@ -1,0 +1,99 @@
+name: Android APK (thử nghiệm)
+
+# Build APK debug (ký debug key, cài test trực tiếp được) cho VN Reel.
+# Mục đích bản thử: kiểm tra đăng nhập Facebook trong WebView Android
+# (Facebook từng chặn WebView của app — vụ VDM Android).
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - ".github/workflows/android.yml"
+      - "src-tauri/**"
+      - "ui/**"
+      - "package.json"
+
+permissions:
+  contents: write
+
+jobs:
+  build-android:
+    runs-on: ubuntu-latest
+    env:
+      NDK_VERSION: "27.2.12479018"
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lấy version làm tag
+        id: version
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('src-tauri/tauri.conf.json'))['version'])")
+          echo "tag=v$version" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Cài Android SDK + NDK
+        uses: android-actions/setup-android@v3
+
+      - name: Cài NDK r27
+        run: |
+          sdkmanager "platform-tools" "ndk;${NDK_VERSION}"
+          echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+
+      - name: Khôi phục icon nhị phân
+        run: python3 branding/restore-binaries.py
+
+      - name: Cài Tauri CLI
+        run: npm install
+
+      # gen/android chưa có trong repo thì sinh bằng chính Tauri CLI
+      # (package asia.so1.vnreel lấy từ identifier trong tauri.conf.json,
+      # icon chim Lạc từ src-tauri/icons/icon.png).
+      - name: Sinh project Android (nếu chưa có)
+        run: |
+          if [ ! -d src-tauri/gen/android ]; then
+            npx tauri android init --ci
+          fi
+          manifest=src-tauri/gen/android/app/src/main/AndroidManifest.xml
+          grep -q "android.permission.INTERNET" "$manifest" || \
+            sed -i 's#<application#<uses-permission android:name="android.permission.INTERNET" />\n    <application#' "$manifest"
+          grep -E "package=|INTERNET" "$manifest" || true
+          ls src-tauri/gen/android/app/src/main/res/ || true
+
+      - name: Build APK debug (arm64)
+        run: npx tauri android build --apk --debug --target aarch64
+
+      - name: Đóng gói APK
+        run: |
+          mkdir -p dist
+          apk=$(find src-tauri/gen/android/app/build/outputs/apk -name "*.apk" | head -n 1)
+          echo "APK: $apk"
+          cp "$apk" dist/VN-Reel-android.apk
+          ls -lh dist/
+
+      - name: Upload artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VN-Reel-android
+          path: dist/VN-Reel-android.apk
+
+      - name: Đính APK vào draft release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          tag="${{ steps.version.outputs.tag }}"
+          gh release upload "$tag" dist/VN-Reel-android.apk --clobber || \
+            gh release create "$tag" dist/VN-Reel-android.apk --draft \
+              --title "VN Reel $tag" \
+              --notes "VN Reel $tag — bản Android thử nghiệm (APK debug, cài test đăng nhập Facebook)."
