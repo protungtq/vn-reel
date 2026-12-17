@@ -52,7 +52,7 @@ fn nav_log_push(app: &tauri::AppHandle, entry: String) {
     let joined = {
         let mut v = log.lock().unwrap();
         if v.last() != Some(&entry) { v.push(entry); }
-        if v.len() > 8 { v.drain(..v.len() - 8); }
+        if v.len() > 8 { let excess = v.len() - 8; v.drain(..excess); }
         v.join(" → ")
     };
     if let Some(window) = app.get_webview_window("main") {
