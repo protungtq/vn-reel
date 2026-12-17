@@ -29,6 +29,9 @@
   // đường dẫn đều theo host này, không kéo mobile sang www.
   var REELS_HOME = IS_MOBILE ? 'https://touch.facebook.com/reel/'
     : 'https://www.facebook.com/reel/';
+  // Đăng nhập mobile đi thẳng trang login touch trong WebView, không
+  // qua nút/deep-link của Facebook (tường đăng nhập bấm không ăn).
+  var LOGIN_URL = 'https://touch.facebook.com/login/';
   // Mobile mặc định BẬT ẩn caption + nút tương tác cho sạch (bố dặn
   // 17/12): Rust gửi null khi chưa từng chọn, chỉ tắt khi đã lưu false.
   function mobileHideCaption() { return settings.mobileHideCaption !== false; }
@@ -118,7 +121,7 @@
     // Chưa đăng nhập: nút Đăng nhập riêng của app cố định góc trên
     // phải, luôn bấm được; nút tải hạ xuống dưới để không che nhau
     // (ảnh máy thật 17/12: nút tải che chữ Đăng nhập của Facebook).
-    '#vn-reel-login { position:fixed !important; top:calc(var(--vnreel-safe-top, 0px) + 12px) !important; right:12px !important; z-index:2147483647 !important; min-height:42px !important; padding:10px 18px !important; border:0 !important; border-radius:999px !important; background:#0866ff !important; color:#fff !important; font:600 15px system-ui,sans-serif !important; text-decoration:none !important; box-shadow:0 3px 12px rgba(0,0,0,.45) !important; }',
+    '#vn-reel-login { position:fixed !important; top:calc(var(--vnreel-safe-top, 0px) + 12px) !important; right:12px !important; z-index:2147483647 !important; min-height:42px !important; padding:10px 18px !important; border:0 !important; border-radius:999px !important; background:#0866ff !important; color:#fff !important; font:600 15px system-ui,sans-serif !important; text-decoration:none !important; box-shadow:0 3px 12px rgba(0,0,0,.45) !important; pointer-events:auto !important; touch-action:manipulation !important; cursor:pointer !important; }',
     'html.vnreel-login-visible .fbmd-download-btn { top:calc(var(--vnreel-safe-top, 0px) + 66px) !important; }',
     '#vn-reel-bookmarks { height: 100dvh !important; }',
     // Không chặn vuốt dọc: feed touch tự cuộn được thì để nó cuộn,
@@ -144,7 +147,12 @@
     // sổ dọc các nút con kèm nhãn chữ phía trên, bấm lại/bấm ra ngoài thì
     // thu gọn (bố dặn 17/12 cho gọn, 6 nút rời chiếm chỗ). Mặc định thu
     // gọn mỗi lần mở app.
-    '#vn-reel-tools { position:fixed !important; right:14px !important; bottom:40px !important; z-index:2147483647 !important; display:flex !important; flex-direction:column !important; align-items:flex-end !important; gap:10px !important; opacity:.45 !important; transition:opacity .2s ease !important; font-family:system-ui,sans-serif !important; }',
+    // Hộp chứa nút gộp KHÔNG nhận chạm: menu ẩn (visibility:hidden)
+    // vẫn chiếm layout cao ~400px phía phải, hộp nhận chạm là chắn
+    // mất nút Facebook nằm dưới (tường đăng nhập 17/12). Chỉ nút
+    // chính + nút con mới nhận chạm.
+    '#vn-reel-tools { position:fixed !important; right:14px !important; bottom:40px !important; z-index:2147483647 !important; display:flex !important; flex-direction:column !important; align-items:flex-end !important; gap:10px !important; opacity:.45 !important; transition:opacity .2s ease !important; font-family:system-ui,sans-serif !important; pointer-events:none !important; }',
+    '#vn-reel-tools-main, .vnreel-tool-btn { pointer-events:auto !important; }',
     '#vn-reel-tools:hover, #vn-reel-tools.vnreel-open { opacity:1 !important; }',
     '#vn-reel-tools-menu { display:flex !important; flex-direction:column !important; align-items:flex-end !important; gap:8px !important; opacity:0 !important; visibility:hidden !important; transform:translateY(12px) scale(.96) !important; transform-origin:bottom right !important; pointer-events:none !important; transition:opacity .18s ease, transform .18s ease, visibility .18s !important; }',
     '#vn-reel-tools.vnreel-open #vn-reel-tools-menu { opacity:1 !important; visibility:visible !important; transform:translateY(0) scale(1) !important; pointer-events:auto !important; }',
@@ -195,7 +203,7 @@
       s.textContent = CSS;
       (document.head || document.documentElement).appendChild(s);
     }
-    if (IS_MOBILE) ensureSafeArea();
+    if (IS_MOBILE && !loginWallActive && !isAuthPath()) ensureSafeArea();
   }
 
   // Đo inset thanh hệ thống: cần viewport-fit=cover thì WebView mới
@@ -285,7 +293,12 @@
   function pathAllowed(p) {
     return p === '/' || p.startsWith('/reel') || p.startsWith('/login') ||
       p.startsWith('/checkpoint') || p.startsWith('/two_step_verification') ||
-      p.startsWith('/recover') || p.startsWith('/reg');
+      p.startsWith('/two-factor') || p.startsWith('/twofactor') ||
+      p.startsWith('/recover') || p.startsWith('/reg') ||
+      p.startsWith('/security') || p.startsWith('/identity') ||
+      p.startsWith('/confirmemail') || p.startsWith('/confirm') ||
+      p.startsWith('/auth') || p.startsWith('/oauth') ||
+      p.startsWith('/dialog/oauth');
   }
   var bouncing = false;
   function guardPath() {
@@ -372,20 +385,119 @@
     try { console.info('[VN Reel] ' + msg); } catch (e) { /* bỏ qua */ }
   }
   function isAuthPath() {
-    return location.pathname.startsWith('/login') ||
-      location.pathname.startsWith('/checkpoint') ||
-      location.pathname.startsWith('/two_step_verification') ||
-      location.pathname.startsWith('/recover') ||
-      location.pathname.startsWith('/reg');
+    var p = location.pathname;
+    return p.startsWith('/login') || p.startsWith('/checkpoint') ||
+      p.startsWith('/two_step_verification') || p.startsWith('/two-factor') ||
+      p.startsWith('/twofactor') || p.startsWith('/recover') ||
+      p.startsWith('/reg') || p.startsWith('/security') ||
+      p.startsWith('/identity') || p.startsWith('/confirmemail') ||
+      p.startsWith('/confirm') || p.startsWith('/auth') ||
+      p.startsWith('/oauth') || p.startsWith('/dialog/oauth');
   }
   function removeAppOverlaysForAuth() {
     document.documentElement.classList.remove('vnreel-login-visible');
-    ['vn-reel-login', 'vn-reel-tools', 'vn-reel-donate'].forEach(function (id) {
+    ['vn-reel-login', 'vn-reel-tools', 'vn-reel-donate', 'vn-reel-bookmarks',
+     'vn-reel-safe-top', 'vn-reel-safe-bottom', 'vn-reel-toast'].forEach(function (id) {
       var el = document.getElementById(id);
       if (el) el.remove();
     });
     document.querySelectorAll('.fbmd-download-btn').forEach(function (b) { b.remove(); });
   }
+  // Tường đăng nhập touch ("Còn nhiều nội dung khác đáng xem / Mở ứng
+  // dụng / Đăng nhập vào Facebook", ảnh máy thật 17/12): các nút của
+  // Facebook trên tường bấm không ăn trong WebView (deep-link/JS của
+  // Facebook), nút Đăng nhập của app cũng chết theo. Nhận diện theo
+  // nút "Đăng nhập vào Facebook" hoặc cụm chữ tường; khi ở tường:
+  // gỡ mọi lớp phủ của app (trừ nút Đăng nhập riêng), ẩn nút Mở ứng
+  // dụng, và click đăng nhập được intercept điều hướng thẳng
+  // LOGIN_URL (listener capture bên dưới). Đồng thời tick/maintenance
+  // ngừng quét DOM nặng khi ở tường để main thread không nghẽn chạm.
+  function loginWallButtons() {
+    var found = { wall: false, openApp: [] };
+    if (!document.body) return found;
+    document.querySelectorAll('a, button, [role="button"]').forEach(function (el) {
+      if (el.id === 'vn-reel-login') return;
+      if (el.closest('#vn-reel-tools, #vn-reel-donate, #vn-reel-bookmarks')) return;
+      var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+      if (/^(đăng nhập vào facebook|log in to facebook|sign in to facebook)$/i.test(text)) {
+        found.wall = true;
+      }
+      if (/^(mở ứng dụng|open app|use app|get app)$/i.test(text)) {
+        found.openApp.push(el);
+      }
+    });
+    if (!found.wall && document.body) {
+      var walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+      var node, scanned = 0;
+      while ((node = walker.nextNode()) && scanned++ < 400) {
+        if (/còn nhiều nội dung khác đáng xem|hãy đăng nhập để khám phá|there'?s more to see|log in to (explore|see more)/i
+            .test(node.nodeValue || '')) { found.wall = true; break; }
+      }
+    }
+    return found;
+  }
+  var loginWallActive = false;
+  function handleLoginWall() {
+    if (!IS_MOBILE || isAuthPath()) { loginWallActive = false; return false; }
+    var found = loginWallButtons();
+    loginWallActive = found.wall;
+    if (!found.wall) return false;
+    // Gỡ mọi lớp phủ chắn chạm, chỉ giữ nút Đăng nhập của app.
+    ['vn-reel-tools', 'vn-reel-donate', 'vn-reel-bookmarks',
+     'vn-reel-safe-top', 'vn-reel-safe-bottom', 'vn-reel-toast'].forEach(function (id) {
+      var el = document.getElementById(id);
+      if (el) el.remove();
+    });
+    document.querySelectorAll('.fbmd-download-btn').forEach(function (b) { b.remove(); });
+    found.openApp.forEach(function (el) {
+      el.setAttribute('data-vnreel-mobile-chrome', '1');
+      el.style.setProperty('display', 'none', 'important');
+    });
+    ensureAppLoginButton();
+    return true;
+  }
+  function ensureAppLoginButton() {
+    if (!document.body) return null;
+    document.documentElement.classList.add('vnreel-login-visible');
+    var btn = document.getElementById('vn-reel-login');
+    if (!btn) {
+      btn = document.createElement('a');
+      btn.id = 'vn-reel-login';
+      btn.textContent = 'Đăng nhập';
+      btn.setAttribute('aria-label', 'Đăng nhập Facebook');
+      document.body.appendChild(btn);
+    }
+    btn.href = LOGIN_URL;
+    if (!btn.__vnReelLoginBound) {
+      btn.__vnReelLoginBound = true;
+      btn.addEventListener('click', function (e) {
+        e.preventDefault();
+        e.stopPropagation();
+        location.href = LOGIN_URL;
+      }, true);
+    }
+    return btn;
+  }
+  // Intercept mọi nút đăng nhập của Facebook khi chưa ở trang auth:
+  // nút trên tường/header có thể là deep-link/JS chết trong WebView,
+  // tự điều hướng thẳng trang login touch cho chắc. Không đụng nút
+  // submit trong form đăng nhập (isAuthPath) hay nút của app.
+  document.addEventListener('click', function (e) {
+    if (!IS_MOBILE || isAuthPath()) return;
+    var el = e.target && e.target.closest
+      ? e.target.closest('a, button, [role="button"]') : null;
+    if (!el || el.id === 'vn-reel-login') return;
+    if (el.closest('#vn-reel-tools, #vn-reel-donate, #vn-reel-bookmarks')) return;
+    var text = (el.textContent || '').replace(/\s+/g, ' ').trim();
+    var label = (el.getAttribute('aria-label') || '').trim();
+    if (/^(đăng nhập|đăng nhập vào facebook|log in|log in to facebook|sign in|sign in to facebook)$/i.test(text) ||
+        /^(đăng nhập|log in|sign in)$/i.test(label)) {
+      e.preventDefault();
+      e.stopPropagation();
+      e.stopImmediatePropagation();
+      location.href = LOGIN_URL;
+    }
+  }, true);
   function visibleRect(el) {
     var r = el.getBoundingClientRect();
     return (r.width > 0 && r.height > 0 && r.bottom > 0 && r.top < innerHeight) ? r : null;
@@ -489,16 +601,9 @@
         el.style.setProperty('display', 'none', 'important');
       }
     });
-    if (!document.body) return;
-    var btn = document.getElementById('vn-reel-login');
-    if (!btn) {
-      btn = document.createElement('a');
-      btn.id = 'vn-reel-login';
-      btn.textContent = 'Đăng nhập';
-      btn.setAttribute('aria-label', 'Đăng nhập Facebook');
-      document.body.appendChild(btn);
-    }
-    btn.href = sheetHref || loginHrefFrom(topLogin);
+    // Luôn điều hướng thẳng LOGIN_URL, không dùng href lấy từ nút
+    // Facebook (có thể là deep-link/JS chết trong WebView).
+    ensureAppLoginButton();
   }
 
   // Giảm bộ nhớ Android: feed touch nạp sẵn nhiều reel, mỗi video giữ
@@ -568,6 +673,9 @@
       mobileMaintFirstAt = 0;
       ensureStyle();
       if (isAuthPath()) { removeAppOverlaysForAuth(); return; }
+      // Tường đăng nhập: chỉ gỡ lớp phủ + giữ nút Đăng nhập, ngừng
+      // quét DOM nặng để chạm không nghẽn main thread.
+      if (handleLoginWall()) return;
       ensureButtons();
       hideMobileChrome();
       markMobileOverlays();
@@ -1592,6 +1700,7 @@
   }
   function ensureButtons() {
     if (isAuthPath()) { removeAppOverlaysForAuth(); return; }
+    if (IS_MOBILE && loginWallActive) return; // tường đăng nhập: không mọc lại lớp phủ
     ensureDonateButton();
     if (document.getElementById('vn-reel-tools')) return;
     if (!document.body) return;
@@ -1682,6 +1791,8 @@
 
   function tick() {
     ensureStyle();
+    if (IS_MOBILE && isAuthPath()) { removeAppOverlaysForAuth(); return; }
+    if (IS_MOBILE && handleLoginWall()) { guardPath(); return; }
     ensureButtons();
     updateMuteButton();
     scanVideos();

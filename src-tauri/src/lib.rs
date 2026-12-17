@@ -569,9 +569,14 @@ fn facebook_path_allowed(path: &str) -> bool {
         || path.starts_with("/recover")
         || path.starts_with("/reg")
         || path.starts_with("/two-factor")
+        || path.starts_with("/twofactor")
         || path.starts_with("/security")
         || path.starts_with("/identity")
         || path.starts_with("/confirmemail")
+        || path.starts_with("/confirm")
+        || path.starts_with("/auth")
+        || path.starts_with("/oauth")
+        || path.starts_with("/dialog/oauth")
         || path == "/"
 }
 
