@@ -89,7 +89,24 @@
     '#vn-reel-donate::after { content:"" !important; position:absolute !important; top:-1px !important; right:-1px !important; width:11px !important; height:11px !important; border-radius:50% !important; background:#facc15 !important; border:2px solid #fff !important; box-shadow:0 1px 4px rgba(0,0,0,.4) !important; pointer-events:none !important; }',
     '#vn-reel-donate:hover { opacity:1 !important; transform:scale(1.12) !important; animation:none !important; }',
     '#vn-reel-donate:active { transform:scale(.94) !important; animation:none !important; }',
-    'html.vnreel-hide-donate #vn-reel-donate { display:none !important; }'
+    'html.vnreel-hide-donate #vn-reel-donate { display:none !important; }',
+    // Panel Video đã đánh dấu: cột phải trên nền tối, đóng được, không
+    // phá khung video (video vẫn phát phía sau).
+    '#vn-reel-bookmarks { position:fixed !important; top:0 !important; right:0 !important; z-index:2147483646 !important; width:min(380px,92vw) !important; height:100vh !important; display:flex !important; flex-direction:column !important; background:rgba(24,25,26,.97) !important; color:#e4e6eb !important; font-family:system-ui,sans-serif !important; box-shadow:-4px 0 18px rgba(0,0,0,.55) !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-head { display:flex !important; align-items:center !important; justify-content:space-between !important; padding:14px 16px !important; border-bottom:1px solid rgba(255,255,255,.12) !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-title { font-size:16px !important; font-weight:700 !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-close { width:34px !important; height:34px !important; border:0 !important; border-radius:50% !important; background:rgba(255,255,255,.1) !important; color:#fff !important; font-size:16px !important; cursor:pointer !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-list { flex:1 !important; overflow-y:auto !important; padding:8px !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-item { display:flex !important; align-items:stretch !important; gap:6px !important; margin:0 0 6px !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-open { flex:1 !important; text-align:left !important; border:0 !important; border-radius:10px !important; background:rgba(255,255,255,.06) !important; color:#e4e6eb !important; padding:10px 12px !important; cursor:pointer !important; font-family:inherit !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-open:hover { background:rgba(220,38,38,.28) !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-name { display:block !important; font-size:14px !important; font-weight:600 !important; line-height:1.35 !important; word-break:break-word !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-date { display:block !important; margin-top:3px !important; font-size:12px !important; color:#b0b3b8 !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-del { width:38px !important; border:0 !important; border-radius:10px !important; background:rgba(255,255,255,.06) !important; color:#f87171 !important; font-size:15px !important; cursor:pointer !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-del:hover { background:rgba(220,38,38,.4) !important; color:#fff !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-empty { padding:22px 16px !important; font-size:14px !important; line-height:1.5 !important; color:#b0b3b8 !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-foot { padding:12px 16px !important; border-top:1px solid rgba(255,255,255,.12) !important; }',
+    '#vn-reel-bookmarks .vnreel-bm-clear { width:100% !important; height:40px !important; border:0 !important; border-radius:10px !important; background:rgba(220,38,38,.85) !important; color:#fff !important; font-size:14px !important; font-weight:600 !important; cursor:pointer !important; font-family:inherit !important; }'
   ].join('\n');
 
   function ensureStyle() {
@@ -243,7 +260,7 @@
     document.querySelectorAll(
       'h1, h2, span, a, [role="button"], [role="link"], [aria-label]'
     ).forEach(function (el) {
-      if (el.closest('#vn-reel-tools, #vn-reel-donate, [role="dialog"], [data-vnreel-comments="1"]')) return;
+      if (el.closest('#vn-reel-tools, #vn-reel-donate, #vn-reel-bookmarks, [role="dialog"], [data-vnreel-comments="1"]')) return;
       var label = '';
       var text = (el.textContent || '').trim();
       if (el.childElementCount <= 2 && isLeftNavLabel(text)) label = text;
@@ -373,7 +390,7 @@
     var vr = v.getBoundingClientRect();
     var labels = /^(thích|like|bình luận|comment|chia sẻ|share|video tiếp theo|next video|video trước|previous video|tiếp theo|next|trước|previous)/i;
     document.querySelectorAll('[role="button"], button, a[href]').forEach(function (el) {
-      if (el.closest('#vn-reel-tools') || el.classList.contains('fbmd-download-btn')) return;
+      if (el.closest('#vn-reel-tools, #vn-reel-bookmarks') || el.classList.contains('fbmd-download-btn')) return;
       var r = el.getBoundingClientRect();
       if (!r.width || !r.height || r.width > 90 || r.height > 110) return;
       if (r.left < vr.right - 30 || r.bottom < 0 || r.top > innerHeight) return;
@@ -607,6 +624,140 @@
     }
   };
 
+
+  // Đánh dấu/lưu video (nút ⭐ trong nút gộp, menu Xem, Ctrl+B):
+  // lưu link reel + tên người đăng/mô tả ngắn + thời gian vào file
+  // local phía Rust (bookmarks.json), xem lại qua panel danh sách.
+  function currentReelInfo() {
+    var v = currentVideo();
+    var id = v ? getVideoId(v) : extractIdFromUrl(location.href);
+    if (!id) return null;
+    var author = '', caption = '';
+    try {
+      var vr = v ? v.getBoundingClientRect() : null;
+      document.querySelectorAll('a[href]').forEach(function (a) {
+        if (author) return;
+        var u;
+        try { u = new URL(a.href, location.href); } catch (e) { return; }
+        if (u.hostname !== 'facebook.com' && !u.hostname.endsWith('.facebook.com')) return;
+        if (pathAllowed(u.pathname)) return; // link người đăng/Page
+        var text = (a.textContent || '').trim();
+        if (!text || text.length > 80) return;
+        var r = a.getBoundingClientRect();
+        if (!r.width || !r.height) return;
+        if (vr && (r.bottom < vr.bottom - innerHeight * 0.5 || r.top > vr.bottom)) return;
+        if (vr && r.left > vr.left + vr.width * 0.75) return; // cột nút phải
+        author = text;
+      });
+      var desc = document.querySelector('[data-vnreel-desc="1"]');
+      if (desc) caption = (desc.textContent || '').replace(/\s+/g, ' ').trim();
+      if (author && caption.indexOf(author) === 0) caption = caption.slice(author.length).trim();
+    } catch (e) { /* lấy không được thì lưu link trơn */ }
+    var title = [author, caption].filter(Boolean).join(' — ').slice(0, 160);
+    return { url: 'https://www.facebook.com/reel/' + id + '/', title: title };
+  }
+  window.__vnReelBookmarkCurrent = function () {
+    var info = currentReelInfo();
+    if (!info) { window.__vnReelToast('Không lấy được link video đang xem để đánh dấu.'); return; }
+    location.href = 'https://vn-reel.invalid/bookmark-add?url=' +
+      encodeURIComponent(info.url) + '&title=' + encodeURIComponent(info.title);
+  };
+  window.__vnReelOpenBookmarks = function () {
+    location.href = 'https://vn-reel.invalid/bookmark-list';
+  };
+  function closeBookmarks() {
+    var p = document.getElementById('vn-reel-bookmarks');
+    if (p) p.remove();
+  }
+  // Rust đẩy danh sách qua đây (menu Xem → Video đã đánh dấu…, và sau
+  // mỗi lần xóa để panel tự làm mới).
+  window.__vnReelShowBookmarks = function (items) {
+    closeBookmarks();
+    if (!document.body) return;
+    items = Array.isArray(items) ? items : [];
+    var panel = document.createElement('div');
+    panel.id = 'vn-reel-bookmarks';
+    var head = document.createElement('div');
+    head.className = 'vnreel-bm-head';
+    var title = document.createElement('span');
+    title.className = 'vnreel-bm-title';
+    title.textContent = '⭐ Video đã đánh dấu (' + items.length + ')';
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'vnreel-bm-close';
+    close.textContent = '✕';
+    close.title = 'Đóng (Esc)';
+    close.onclick = function (e) { e.stopPropagation(); closeBookmarks(); };
+    head.appendChild(title);
+    head.appendChild(close);
+    panel.appendChild(head);
+    var list = document.createElement('div');
+    list.className = 'vnreel-bm-list';
+    if (!items.length) {
+      var empty = document.createElement('div');
+      empty.className = 'vnreel-bm-empty';
+      empty.textContent = 'Chưa có video nào được đánh dấu. Đang xem video hay thì bấm nút ⭐ Đánh dấu video trong nút gộp ⋯ góc dưới phải, hoặc nhấn Ctrl+B.';
+      list.appendChild(empty);
+    }
+    items.forEach(function (item) {
+      var row = document.createElement('div');
+      row.className = 'vnreel-bm-item';
+      var open = document.createElement('button');
+      open.type = 'button';
+      open.className = 'vnreel-bm-open';
+      open.title = 'Xem lại video này';
+      var name = document.createElement('span');
+      name.className = 'vnreel-bm-name';
+      name.textContent = item.title || item.url;
+      var date = document.createElement('span');
+      date.className = 'vnreel-bm-date';
+      var when = item.saved_at ? new Date(item.saved_at * 1000) : null;
+      date.textContent = when && !isNaN(when)
+        ? 'Lưu ' + when.toLocaleString('vi-VN') : item.url;
+      open.appendChild(name);
+      open.appendChild(date);
+      open.onclick = function (e) {
+        e.stopPropagation();
+        if (/^https:\/\/(www\.)?facebook\.com\/reel\/\d+\/?$/.test(item.url || '')) {
+          closeBookmarks();
+          location.href = item.url;
+        } else {
+          window.__vnReelToast('Link đã lưu không hợp lệ.');
+        }
+      };
+      var del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'vnreel-bm-del';
+      del.textContent = '🗑';
+      del.title = 'Xóa khỏi danh sách';
+      del.onclick = function (e) {
+        e.stopPropagation();
+        location.href = 'https://vn-reel.invalid/bookmark-remove?url=' +
+          encodeURIComponent(item.url || '');
+      };
+      row.appendChild(open);
+      row.appendChild(del);
+      list.appendChild(row);
+    });
+    panel.appendChild(list);
+    if (items.length) {
+      var foot = document.createElement('div');
+      foot.className = 'vnreel-bm-foot';
+      var clear = document.createElement('button');
+      clear.type = 'button';
+      clear.className = 'vnreel-bm-clear';
+      clear.textContent = 'Xóa tất cả';
+      clear.onclick = function (e) {
+        e.stopPropagation();
+        // Rust hỏi xác nhận trước khi xóa thật.
+        location.href = 'https://vn-reel.invalid/bookmark-clear';
+      };
+      foot.appendChild(clear);
+      panel.appendChild(foot);
+    }
+    document.body.appendChild(panel);
+  };
+
   // Tự lướt video tiếp theo khi phát hết (bật/tắt từ menu Xem).
   // Facebook tự loop nên 'ended' thường không bắn. Cơ chế cũ hụt vì:
   // tick 800ms mà ngưỡng sát cuối chỉ 0,4s (video quay vòng trước khi
@@ -765,6 +916,10 @@
       'vn-reel-mute-btn', 'vn-reel-mute-icon', 'vn-reel-mute-label', true],
      ['\u2B07', 'Tải video', 'Tải video đang xem (Ctrl+S)',
       function () { window.__vnReelDownloadCurrent(); }],
+     ['\u2B50', 'Đánh dấu video', 'Đánh dấu video này để xem lại (Ctrl+B)',
+      function () { window.__vnReelBookmarkCurrent(); }],
+     ['\uD83D\uDD16', 'Video đã đánh dấu', 'Mở danh sách video đã đánh dấu',
+      function () { window.__vnReelOpenBookmarks(); }],
      ['\u27F3', 'Xoay ngang/dọc', 'Xoay ngang/dọc (Ctrl+O)',
       function () { control('rotate'); }],
      ['\u26F6', 'Toàn màn hình', 'Toàn màn hình (F / F11)',
@@ -868,6 +1023,9 @@
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'S' || e.key === 's')) {
       e.preventDefault(); window.__vnReelCaptureFrame(); return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.shiftKey && (e.key === 'B' || e.key === 'b')) {
+      e.preventDefault(); window.__vnReelBookmarkCurrent(); return;
+    }
     if ((e.ctrlKey || e.metaKey) && e.shiftKey && (e.key === 'C' || e.key === 'c')) {
       e.preventDefault(); window.__vnReelCopyLink(); return;
     }
@@ -890,7 +1048,8 @@
         control('fullscreen');
         break;
       case 'Escape':
-        control('exit-fullscreen');
+        if (document.getElementById('vn-reel-bookmarks')) closeBookmarks();
+        else control('exit-fullscreen');
         break;
       case 'r': case 'R':
         e.preventDefault(); location.reload(); break;

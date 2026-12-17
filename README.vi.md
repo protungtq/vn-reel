@@ -40,6 +40,13 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
   phát vào thư mục lưu đã chọn (mặc định Pictures). Nếu Facebook chặn đọc khung video (canvas
   cross-origin) app sẽ báo lỗi rõ thay vì lưu ảnh hỏng.
 - **Copy link reel đang xem** (menu Xem, Ctrl+Shift+C).
+- **Đánh dấu/lưu video để xem lại**: nút ⭐ trong menu nút nổi góc dưới
+  phải, menu Xem → Đánh dấu video này, hoặc Ctrl+B — lưu link reel +
+  tên người đăng/mô tả ngắn + thời gian vào file local của app, trùng
+  link thì báo đã lưu. Menu Xem → **Video đã đánh dấu…** (hoặc nút 🔖
+  trong menu nút nổi) mở panel danh sách: bấm vào xem lại, 🗑 xóa từng
+  mục, xóa tất cả có hỏi xác nhận. **Xuất/Nhập danh sách đánh dấu**
+  (menu Xem) ra file JSON hoặc HTML bookmark để mang sang máy khác.
 - **Âm thanh**: nút loa 🔇/🔊 trong menu nút nổi góc dưới phải (hoặc
   phím M) bật/tắt tiếng video đang xem; **Ctrl+↑/Ctrl+↓** tăng/giảm âm
   lượng (hiện phần trăm, nhớ mức đã chọn); nút loa gốc của Facebook ở góc
@@ -81,6 +88,17 @@ npx tauri build --bundles nsis
 
 Hoặc đẩy lên `main` để GitHub Actions tự build (setup NSIS + bản portable),
 tag lấy từ `version` trong `src-tauri/tauri.conf.json`.
+
+## Bản Android (thử nghiệm)
+
+Cùng code Rust/inject với bản Windows (logic ở `src-tauri/src/lib.rs`),
+package `asia.so1.vnreel`, minSdk 24. Workflow
+`.github/workflows/android.yml` build APK debug arm64
+(`VN-Reel-android.apk`, ký debug key, cài test trực tiếp) trên GitHub
+Actions: sinh project `src-tauri/gen/android` bằng `tauri android init`
+nếu chưa có, đính APK vào draft release cùng version. Bản thử này chủ
+yếu để kiểm tra đăng nhập Facebook trong WebView Android — Facebook có
+thể chặn WebView của app.
 
 ## Khi Facebook đổi giao diện
 

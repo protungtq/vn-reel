@@ -1,11 +1,15 @@
 [package]
 name = "vn-reel"
 version = "0.1.1"
-description = "VN Reel — app desktop chỉ để xem video Facebook Reels"
+description = "VN Reel — app chỉ để xem video Facebook Reels"
 authors = ["TungTQ"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.80"
+
+[lib]
+name = "vn_reel_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
@@ -14,10 +18,17 @@ tauri-build = { version = "2", features = [] }
 tauri = { version = "2", features = [] }
 tauri-plugin-dialog = "2"
 tauri-plugin-opener = "2"
-tauri-plugin-single-instance = "2"
-tauri-plugin-window-state = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# Plugin chỉ có bản desktop.
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
+tauri-plugin-window-state = "2"
+
+# Tải video trên Android (không có curl.exe như Windows).
+[target.'cfg(not(windows))'.dependencies]
+ureq = "2"
 
 [profile.release]
 codegen-units = 1

@@ -42,6 +42,13 @@ Not affiliated with Meta.
   frame (cross-origin canvas) the app reports the error instead of
   saving a broken image.
 - **Copy current reel link** (View menu, Ctrl+Shift+C).
+- **Bookmark videos to watch later**: ⭐ button in the floating menu,
+  View → Bookmark this video, or Ctrl+B — saves the reel link, author/
+  short caption and time to a local app file; duplicates are reported.
+  View → **Bookmarked videos…** (or the 🔖 floating-menu button) opens
+  the list panel: click to watch again, 🗑 deletes one, clear-all asks
+  first. **Export/Import bookmarks** (View menu) as JSON or HTML
+  bookmark files to move the list to another machine.
 - **Sound**: the 🔇/🔊 button in the floating menu (or the M key)
   toggles sound for the current video; **Ctrl+↑/Ctrl+↓** adjusts volume
   (shows a percentage, remembered); Facebook's own mute button at the
