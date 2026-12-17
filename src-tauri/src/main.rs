@@ -17,6 +17,7 @@ use tauri_plugin_opener::OpenerExt;
 const APP_NAME: &str = "VN Reel";
 const REELS_URL: &str = "https://www.facebook.com/reel/";
 const WEBSITE: &str = "https://so1.asia";
+const DONATE_URL: &str = "https://donate.so1.asia";
 const INJECT_JS: &str = include_str!("inject.js");
 const DISCLAIMER: &str = "Điều khoản miễn trừ trách nhiệm: VN Reel chỉ là công cụ xem/tải video theo yêu cầu của người dùng, không liên kết với Meta. Người dùng tự tải và tự chịu trách nhiệm về bản quyền nội dung cũng như việc tuân thủ điều khoản của Facebook. Chỉ tải video bạn có quyền tải.";
 
@@ -41,6 +42,8 @@ struct Settings {
     /// Thư mục lưu video/khung hình do người dùng chọn; None = mặc định
     /// (Download cho video, Pictures cho khung hình).
     save_dir: Option<String>,
+    /// Hiện nút mời cafe 🎁 góc dưới trái; mặc định hiện.
+    show_donate: bool,
 }
 
 impl Default for Settings {
@@ -54,6 +57,7 @@ impl Default for Settings {
             hide_actions: false,
             volume: 1.0,
             save_dir: None,
+            show_donate: true,
         }
     }
 }
@@ -110,6 +114,7 @@ fn settings_js(s: &Settings) -> String {
         "playbackRate": s.playback_rate,
         "hideActions": s.hide_actions,
         "volume": s.volume,
+        "showDonate": s.show_donate,
     })
     .to_string()
 }
@@ -127,18 +132,37 @@ fn apply_always_on_top(window: &WebviewWindow) {
     let _ = window.set_always_on_top(settings().always_on_top);
 }
 
-/// Bật/tắt toàn màn hình thật của cửa sổ Tauri (không phải fullscreen HTML5).
+/// Toàn màn hình thật: ẩn HẾT thanh tiêu đề + thanh menu, chỉ còn
+/// video (bố dặn 17/12). Thoát thì hiện lại cả hai.
+fn set_fullscreen_mode(window: &WebviewWindow, full: bool) {
+    if full {
+        let _ = window.hide_menu();
+        let _ = window.set_decorations(false);
+        let _ = window.set_fullscreen(true);
+        if let Some(app) = window.app_handle().get_webview_window("main") {
+            let _ = app.eval(
+                "window.__vnReelToast && window.__vnReelToast('Toàn màn hình — F11 hoặc Esc để thoát')",
+            );
+        }
+    } else {
+        let _ = window.set_fullscreen(false);
+        let _ = window.set_decorations(true);
+        let _ = window.show_menu();
+    }
+    apply_always_on_top(window);
+}
+
+/// Bật/tắt toàn màn hình (nút ⛶, phím F/F11, menu Xem dùng chung).
 /// Video dọc căn giữa cao hết màn hình nhờ CSS inject (object-fit: contain).
 fn toggle_fullscreen(window: &WebviewWindow) {
     let is_full = window.is_fullscreen().unwrap_or(false);
-    let _ = window.set_fullscreen(!is_full);
-    apply_always_on_top(window);
+    set_fullscreen_mode(window, !is_full);
 }
 
 /// Xoay ngang ↔ dọc: đổi khổ cửa sổ, giữ nguyên tâm cửa sổ.
 fn toggle_orientation(window: &WebviewWindow) {
     if window.is_fullscreen().unwrap_or(false) {
-        let _ = window.set_fullscreen(false);
+        set_fullscreen_mode(window, false);
     }
     let Ok(inner) = window.inner_size() else { return };
     let scale = window.scale_factor().unwrap_or(1.0);
@@ -243,6 +267,12 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
                     handle_capture_chunk(app, &id, i, n, data);
                 }
             }
+            "/donate" => {
+                // Nút mời cafe 🎁: mở donate.so1.asia bằng trình duyệt
+                // mặc định. URL cố định phía Rust, trang web không
+                // truyền được địa chỉ tùy ý qua cầu nối này.
+                let _ = app.opener().open_url(DONATE_URL, None::<&str>);
+            }
             "/copy" => {
                 // Dự phòng khi clipboard API trong trang bị chặn: Rust
                 // copy link reel qua clip.exe của Windows.
@@ -259,8 +289,7 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
                         "/fullscreen" => toggle_fullscreen(&window),
                         "/exit-fullscreen" => {
                             if window.is_fullscreen().unwrap_or(false) {
-                                let _ = window.set_fullscreen(false);
-                                apply_always_on_top(&window);
+                                set_fullscreen_mode(&window, false);
                             }
                         }
                         _ => {}
@@ -666,6 +695,7 @@ struct MenuChecks {
     hide_desc: CheckMenuItem<tauri::Wry>,
     auto_next: CheckMenuItem<tauri::Wry>,
     hide_actions: CheckMenuItem<tauri::Wry>,
+    show_donate: CheckMenuItem<tauri::Wry>,
     speed: Vec<(f64, CheckMenuItem<tauri::Wry>)>,
 }
 
@@ -674,7 +704,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     let back = MenuItemBuilder::with_id("back", "Quay lại")
         .accelerator("Alt+Left")
         .build(app)?;
-    let home = MenuItemBuilder::with_id("home", "Về Reels")
+    let home = MenuItemBuilder::with_id("home", "Về Reels (làm mới)")
         .accelerator("Alt+Home")
         .build(app)?;
     let reload = MenuItemBuilder::with_id("reload", "Tải lại")
@@ -704,6 +734,9 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
     let hide_actions = CheckMenuItemBuilder::with_id("hide-actions", "Ẩn nút tương tác")
         .accelerator("CmdOrCtrl+Shift+H")
         .checked(s.hide_actions)
+        .build(app)?;
+    let show_donate = CheckMenuItemBuilder::with_id("show-donate", "Hiện nút mời cafe")
+        .checked(s.show_donate)
         .build(app)?;
     let capture = MenuItemBuilder::with_id("capture-frame", "Chụp khung hình")
         .accelerator("CmdOrCtrl+Shift+S")
@@ -740,6 +773,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
         hide_desc: hide_desc.clone(),
         auto_next: auto_next.clone(),
         hide_actions: hide_actions.clone(),
+        show_donate: show_donate.clone(),
         speed: speed_items,
     });
 
@@ -759,6 +793,7 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
             &hide_desc,
             &hide_actions,
             &auto_next,
+            &show_donate,
         ])
         .build()?;
     let help = SubmenuBuilder::new(app, "Trợ giúp").item(&about).build()?;
@@ -819,6 +854,10 @@ fn main() {
 
             let menu = build_menu(&handle)?;
             app.set_menu(menu)?;
+            if window.is_fullscreen().unwrap_or(false) {
+                let _ = window.hide_menu();
+                let _ = window.set_decorations(false);
+            }
             Ok(())
         })
         .on_window_event(|window, event| {
@@ -845,8 +884,15 @@ fn main() {
                 }
             }
             "home" => {
+                // Về Reels = reset sạch cửa sổ: tải document mới về /reel/
+                // (query mốc thời gian ép tải lại, không điều hướng SPA),
+                // giữ đăng nhập + settings. Inject chưa kịp chạy thì
+                // fallback điều hướng thẳng cùng cơ chế.
                 if let Some(window) = app.get_webview_window("main") {
-                    let _ = window.eval(&format!("location.replace({REELS_URL:?})"));
+                    let _ = window.eval(
+                        "if (window.__vnReelGoHome) window.__vnReelGoHome(); \
+                         else location.replace('https://www.facebook.com/reel/?vn_reel_reset=' + Date.now())",
+                    );
                 }
             }
             "reload" => {
@@ -897,6 +943,15 @@ fn main() {
                     apply_settings_to_page(&window);
                 }
             }
+            "show-donate" => {
+                let next = update_settings(|s| s.show_donate = !s.show_donate);
+                if let Some(checks) = app.try_state::<MenuChecks>() {
+                    let _ = checks.show_donate.set_checked(next.show_donate);
+                }
+                if let Some(window) = app.get_webview_window("main") {
+                    apply_settings_to_page(&window);
+                }
+            }
             "save-dir" => {
                 // Chọn thư mục lưu video/khung hình cá nhân hóa; nhớ
                 // lựa chọn trong settings, toast báo thư mục mới.
@@ -942,7 +997,7 @@ fn main() {
             "about" => {
                 app.dialog()
                     .message(format!(
-                        "{APP_NAME} {}\nApp chỉ để xem video Facebook Reels.\nCơ chế tải video: Facebook Media Downloader của TungLV.\nThư mục lưu video: {}\n\nPhím tắt: ↑/↓ chuyển video · Ctrl+↑/Ctrl+↓ âm lượng · < > tốc độ phát · M tắt tiếng · F/F11 toàn màn hình · Ctrl+O xoay ngang/dọc · Ctrl+T luôn nổi · Ctrl+D ẩn mô tả · Ctrl+Shift+H ẩn nút tương tác · Ctrl+Shift+N tự lướt · Ctrl+S tải video · Ctrl+Shift+S chụp khung hình · Ctrl+Shift+C copy link reel.\n\n{DISCLAIMER}\n\nCopyright TungTQ\n{WEBSITE}",
+                        "{APP_NAME} {}\nApp chỉ để xem video Facebook Reels.\nCơ chế tải video: Facebook Media Downloader của TungLV.\nThư mục lưu video: {}\n\nPhím tắt: ↑/↓ chuyển video · Ctrl+↑/Ctrl+↓ âm lượng · < > tốc độ phát · M tắt tiếng · F/F11 toàn màn hình · Ctrl+O xoay ngang/dọc · Ctrl+T luôn nổi · Ctrl+D ẩn mô tả · Ctrl+Shift+H ẩn nút tương tác · Ctrl+Shift+N tự lướt · Ctrl+S tải video · Ctrl+Shift+S chụp khung hình · Ctrl+Shift+C copy link reel.\nNút 🎁 góc dưới trái: mời tác giả ly cafe ({DONATE_URL}), bật/tắt ở menu Xem.\n\n{DISCLAIMER}\n\nCopyright TungTQ\n{WEBSITE}",
                         env!("CARGO_PKG_VERSION"),
                         save_dir_label(app)
                     ))

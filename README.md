@@ -9,15 +9,16 @@ Not affiliated with Meta.
 - Tauri 2 (Rust + system webview), no JS framework.
 - Keeps your Facebook login session; remembers window size/position, the
   chosen landscape/portrait shape, and every feature toggle.
-- **Rotate landscape/portrait**: floating ⟳ button (bottom-right), View →
+- **Rotate landscape/portrait**: ⟳ button in the floating bottom-right menu, View →
   Xoay ngang/dọc menu, or Ctrl+O — toggles 1280×720 ↔ 420×840 around the
   window center. Portrait can be narrowed to 320px, phone-style.
-- **Fullscreen**: floating ⛶ button, View menu, F or F11; exit with
-  Esc/F11. Portrait video fills the screen height, centered on black,
+- **Fullscreen**: ⛶ button in the floating menu, View menu, F or F11; exit with
+  Esc/F11; hides the title bar and menu bar, video only. Portrait video fills the screen height, centered on black,
   never stretched or distorted.
-- **Back / Reels home**: floating ← and ⌂ buttons, View menu,
-  or Alt+← / Alt+Home. Clicking a creator's name/avatar no longer
-  jumps to their profile.
+- **Back / Reels home**: ← and ⌂ buttons in the floating menu, View menu,
+  or Alt+← / Alt+Home. Reels home reloads /reel/ cleanly from scratch
+  (clears glitchy UI, keeps login + settings). Clicking a creator's
+  name/avatar no longer jumps to their profile.
 - **Always on top** (View menu, Ctrl+T): pins the app above other windows.
 - **Comments**: click a video's comment icon to open the comment panel.
 - **Hide video description** (View menu, Ctrl+D): hides creator
@@ -27,7 +28,12 @@ Not affiliated with Meta.
   only the video; combines with hide description. Turn it off to read
   comments.
 - **Auto next video** (View menu, Ctrl+Shift+N): scrolls to the next
-  video when the current one finishes.
+  video when the current one finishes (including when Facebook loops it).
+- **Video fills the window**: resizing the window in any orientation
+  scales the picture as large as the window allows, keeping its
+  original aspect ratio.
+- **Coffee button** 🎁 at the bottom left: opens https://donate.so1.asia
+  in the default browser; toggle it in the View menu.
 - **Playback speed** (View → Tốc độ phát menu, < > keys): 0.5×, 0.75×,
   1×, 1.25×, 1.5×, 2×; applies to the current and following videos and
   is remembered.
@@ -36,13 +42,13 @@ Not affiliated with Meta.
   frame (cross-origin canvas) the app reports the error instead of
   saving a broken image.
 - **Copy current reel link** (View menu, Ctrl+Shift+C).
-- **Sound**: the 🔇/🔊 button in the floating toolbar (or the M key)
+- **Sound**: the 🔇/🔊 button in the floating menu (or the M key)
   toggles sound for the current video; **Ctrl+↑/Ctrl+↓** adjusts volume
   (shows a percentage, remembered); Facebook's own mute button at the
   top-right of the video stays clickable as usual.
 - **Download video**: per-video download button (top-right of the video,
   below Facebook's mute button),
-  floating ⬇ button, View menu, or Ctrl+S. The mechanism comes from
+  ⬇ button in the floating menu, View menu, or Ctrl+S. The mechanism comes from
   TungLV's **Facebook Media Downloader** userscript: it prefers the **HD**
   rendition via Facebook GraphQL using the app's signed-in session, falls
   back to the player's direct URL, and saves `facebook-video-<id>.mp4`
@@ -52,6 +58,10 @@ Not affiliated with Meta.
   stored. Note: Facebook may change the GraphQL `doc_id` in the future;
   HD fetching may then stop working until `GRAPHQL_DOC_ID` in
   `src-tauri/src/inject.js` is updated.
+- **Floating button (bottom-right)**: a single round red button; click
+  to expand the labeled child buttons (Back, Reels home, sound,
+  Download, Rotate, Fullscreen) vertically; click again or click
+  elsewhere to collapse.
 - Other shortcuts: ↑/↓ or J/K next/previous video · Space pause/play ·
   M mute · < > playback speed · Ctrl+↑/Ctrl+↓ volume · R reload.
 - Links outside Facebook open in your system browser.

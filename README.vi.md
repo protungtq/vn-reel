@@ -8,15 +8,16 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
 - Tauri 2 (Rust + webview hệ thống), không framework JS.
 - Giữ phiên đăng nhập Facebook trong app; nhớ kích thước/vị trí, khổ
   ngang/dọc và mọi lựa chọn bật/tắt tính năng.
-- **Xoay ngang/dọc**: nút nổi ⟳ góc dưới phải, menu Xem → Xoay ngang/dọc,
+- **Xoay ngang/dọc**: nút ⟳ trong menu nút nổi góc dưới phải, menu Xem → Xoay ngang/dọc,
   hoặc Ctrl+O — đổi qua lại ngang 1280×720 ↔ dọc 420×840, giữ tâm cửa sổ.
   Khổ dọc kéo hẹp được xuống 320px như màn hình điện thoại.
-- **Toàn màn hình**: nút nổi ⛶, menu Xem → Toàn màn hình, F hoặc F11;
-  thoát bằng Esc/F11. Video dọc cao hết màn hình, căn giữa nền đen,
+- **Toàn màn hình**: nút ⛶ trong menu nút nổi, menu Xem → Toàn màn hình, F hoặc F11;
+  ẩn hết thanh tiêu đề + thanh menu, chỉ còn video; thoát bằng Esc/F11. Video dọc cao hết màn hình, căn giữa nền đen,
   không dàn ngang, không méo hình.
-- **Quay lại / Về Reels**: nút nổi ← và ⌂ góc dưới phải, menu Xem →
-  Quay lại / Về Reels, hoặc Alt+← / Alt+Home. Bấm tên/avatar người đăng
-  không còn nhảy sang trang cá nhân.
+- **Quay lại / Về Reels**: nút ← và ⌂ trong menu nút nổi góc dưới phải, menu Xem →
+  Quay lại / Về Reels, hoặc Alt+← / Alt+Home. Về Reels tải lại sạch
+  trang /reel/ từ đầu (dọn giao diện lạ, giữ đăng nhập + cài đặt).
+  Bấm tên/avatar người đăng không còn nhảy sang trang cá nhân.
 - **Luôn nổi trên cùng** (menu Xem, Ctrl+T): ghim app trên màn hình,
   chuyển sang cửa sổ khác app vẫn nổi.
 - **Bình luận**: bấm icon bình luận của video để mở khung bình luận xem
@@ -27,20 +28,24 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
   like/bình luận/chia sẻ và nút lên/xuống của Facebook, chỉ còn video;
   kết hợp được với ẩn mô tả. Muốn xem bình luận thì tắt tùy chọn này.
 - **Tự lướt video tiếp theo** (menu Xem, Ctrl+Shift+N): phát hết video
-  đang xem thì tự cuộn sang video kế.
+  đang xem thì tự cuộn sang video kế (kể cả khi Facebook tự phát lại
+  video cũ).
+- **Video lấp đầy cửa sổ**: kéo cửa sổ ngang/dọc, hẹp hay thấp, hình
+  video luôn phóng to tối đa theo khung cửa sổ mà vẫn giữ tỷ lệ gốc.
+- **Nút mời cafe** 🎁 góc dưới trái: mở https://donate.so1.asia bằng
+  trình duyệt mặc định; bật/tắt ở menu Xem → Hiện nút mời cafe.
 - **Tốc độ phát** (menu Xem → Tốc độ phát, phím < >): 0.5×, 0.75×, 1×,
   1.25×, 1.5×, 2×; áp cho video đang xem và video tiếp theo, nhớ lựa chọn.
 - **Chụp khung hình** (menu Xem, Ctrl+Shift+S): lưu PNG khung video đang
   phát vào thư mục lưu đã chọn (mặc định Pictures). Nếu Facebook chặn đọc khung video (canvas
   cross-origin) app sẽ báo lỗi rõ thay vì lưu ảnh hỏng.
 - **Copy link reel đang xem** (menu Xem, Ctrl+Shift+C).
-- **Âm thanh**: nút loa 🔇/🔊 trong thanh công cụ nổi góc dưới phải (hoặc
+- **Âm thanh**: nút loa 🔇/🔊 trong menu nút nổi góc dưới phải (hoặc
   phím M) bật/tắt tiếng video đang xem; **Ctrl+↑/Ctrl+↓** tăng/giảm âm
   lượng (hiện phần trăm, nhớ mức đã chọn); nút loa gốc của Facebook ở góc
   trên phải video vẫn bấm được như thường.
 - **Tải video**: nút tải gắn ở góc trên phải từng video (dưới nút loa của
-  Facebook), nút nổi ⬇ góc
-  dưới phải, menu Xem → Tải video đang xem, hoặc Ctrl+S. Cơ chế lấy từ
+  Facebook), nút ⬇ trong menu nút nổi góc dưới phải, menu Xem → Tải video đang xem, hoặc Ctrl+S. Cơ chế lấy từ
   userscript **Facebook Media Downloader** của TungLV: ưu tiên bản **HD**
   qua GraphQL của Facebook bằng phiên đăng nhập sẵn trong app, không lấy
   được thì fallback URL trực tiếp của player; file
@@ -50,6 +55,9 @@ chặn điều hướng lạc sang phần khác. Không liên kết với Meta.
   yt-dlp, không lưu cookie/mật khẩu. Lưu ý: Facebook có thể đổi `doc_id`
   GraphQL trong tương lai, khi đó bản HD có thể ngừng lấy được cho tới khi
   cập nhật `GRAPHQL_DOC_ID` trong `src-tauri/src/inject.js`.
+- **Nút nổi góc dưới phải**: một nút tròn đỏ duy nhất, bấm vào sổ dọc
+  các nút con kèm nhãn (Quay lại, Về Reels, loa, Tải video, Xoay
+  ngang/dọc, Toàn màn hình); bấm lại hoặc bấm ra ngoài thì thu gọn.
 - Phím tắt khác: ↑/↓ hoặc J/K chuyển video · Space tạm dừng/phát · M tắt
   tiếng · < > tốc độ phát · Ctrl+↑/Ctrl+↓ âm lượng · R tải lại.
 - Link ngoài Facebook mở bằng trình duyệt hệ thống.
