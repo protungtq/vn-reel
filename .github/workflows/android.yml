@@ -20,7 +20,9 @@ jobs:
   build-android:
     runs-on: ubuntu-latest
     env:
-      NDK_VERSION: "27.2.12479018"
+      NDK_VERSION: "27.0.12077973"
+      ANDROID_HOME: /home/runner/android-sdk
+      ANDROID_SDK_ROOT: /home/runner/android-sdk
     steps:
       - uses: actions/checkout@v4
 
@@ -39,12 +41,21 @@ jobs:
           distribution: temurin
           java-version: 17
 
-      - name: Cài Android SDK + NDK
-        uses: android-actions/setup-android@v3
-
-      - name: Cài NDK r27
+      # Không dùng android-actions/setup-android@v3: nó cài gói 'tools'
+      # mà sdkmanager đã gỡ khỏi kho Google nên build gãy. Cài trực tiếp
+      # cmdline-tools rồi sdkmanager các gói cần thiết.
+      - name: Cài Android SDK + NDK r27
         run: |
-          sdkmanager "platform-tools" "ndk;${NDK_VERSION}"
+          mkdir -p "$ANDROID_HOME/cmdline-tools"
+          curl -fsSL -o /tmp/cmdline-tools.zip \
+            https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip
+          unzip -q /tmp/cmdline-tools.zip -d "$ANDROID_HOME/cmdline-tools"
+          mv "$ANDROID_HOME/cmdline-tools/cmdline-tools" "$ANDROID_HOME/cmdline-tools/latest"
+          export PATH="$ANDROID_HOME/cmdline-tools/latest/bin:$ANDROID_HOME/platform-tools:$PATH"
+          yes | sdkmanager --licenses > /dev/null || true
+          sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0" "ndk;${NDK_VERSION}"
+          echo "$ANDROID_HOME/cmdline-tools/latest/bin" >> "$GITHUB_PATH"
+          echo "$ANDROID_HOME/platform-tools" >> "$GITHUB_PATH"
           echo "NDK_HOME=$ANDROID_HOME/ndk/${NDK_VERSION}" >> "$GITHUB_ENV"
 
       - uses: dtolnay/rust-toolchain@stable
