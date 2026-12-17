@@ -1231,7 +1231,7 @@ pub fn run() {
             }))
             .plugin(tauri_plugin_window_state::Builder::default().build());
     }
-    builder
+    builder = builder
         .setup(|app| {
             load_settings(app.handle());
             load_bookmarks(app.handle());
@@ -1308,8 +1308,7 @@ pub fn run() {
                     apply_always_on_top(&webview);
                 }
             }
-        })
-        ;
+        });
     #[cfg(desktop)]
     {
         builder = builder.on_menu_event(|app, event| match event.id().as_ref() {
