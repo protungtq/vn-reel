@@ -594,6 +594,37 @@ fn open_external_url(app: tauri::AppHandle, url: String) {
     });
 }
 
+/// Điều hướng WebView sang trang login touch TRÊN MAIN THREAD.
+/// login2 gọi window.navigate() từ thread phụ trong callback
+/// on_navigation và chết lặng trên Android (toast hiện, pathname
+/// đứng /reel/ trên máy bố 17/12) — Android WebView chỉ nhận lệnh
+/// điều hướng ở UI thread.
+fn navigate_to_login(app: &tauri::AppHandle) -> Result<(), String> {
+    let app2 = app.clone();
+    app.run_on_main_thread(move || {
+        if let Some(window) = app2.get_webview_window("main") {
+            match "https://touch.facebook.com/login/".parse() {
+                Ok(url) => {
+                    if let Err(e) = window.navigate(url) {
+                        eprintln!("[VN Reel] navigate login lỗi: {e}");
+                    }
+                }
+                Err(e) => eprintln!("[VN Reel] URL login không hợp lệ: {e}"),
+            }
+        }
+    })
+    .map_err(|e| e.to_string())
+}
+
+/// Tauri command cho nút Đăng nhập mobile gọi qua
+/// window.__TAURI__.core.invoke('open_login') — cầu IPC chính thức,
+/// thay cầu vn-reel.invalid chết lặng. Chỉ điều hướng tới URL login
+/// cố định phía Rust, trang web không truyền được địa chỉ tùy ý.
+#[tauri::command]
+fn open_login(app: tauri::AppHandle) -> Result<(), String> {
+    navigate_to_login(&app)
+}
+
 /// Quyết định điều hướng: true = cho đi trong webview.
 fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
     match url.scheme() {
@@ -700,19 +731,9 @@ fn on_navigation(app: &tauri::AppHandle, url: &Url) -> bool {
                 }
             }
             "/login" => {
-                // Nút Đăng nhập mobile gọi cầu native này: Rust tự
-                // điều hướng WebView sang trang login touch, không
-                // phụ thuộc JS trang Facebook (bố bấm nút đăng nhập
-                // trên tường không ăn, 17/12). Chạy trên thread riêng
-                // tránh reentrancy trong callback điều hướng Android.
-                let app2 = app.clone();
-                std::thread::spawn(move || {
-                    if let Some(window) = app2.get_webview_window("main") {
-                        if let Ok(url) = "https://touch.facebook.com/login/".parse() {
-                            let _ = window.navigate(url);
-                        }
-                    }
-                });
+                // Cầu cũ giữ làm dự phòng, nhưng điều hướng trên
+                // main thread (thread phụ chết lặng trên Android).
+                let _ = navigate_to_login(app);
             }
             "/retry" => {
                 // Nút Thử lại trên trang lỗi thân thiện của app.
@@ -1341,7 +1362,8 @@ fn build_menu(app: &tauri::AppHandle) -> tauri::Result<tauri::menu::Menu<tauri::
 pub fn run() {
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_dialog::init());
+        .plugin(tauri_plugin_dialog::init())
+        .invoke_handler(tauri::generate_handler![open_login]);
     // single-instance + window-state là plugin desktop, không có bản mobile.
     #[cfg(desktop)]
     {

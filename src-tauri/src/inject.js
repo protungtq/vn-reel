@@ -36,7 +36,7 @@
   // không ăn mà không biết handler có chạy/đúng bản mới không): stamp
   // nhỏ góc dưới trái hiện phiên bản + mốc build + đường dẫn hiện tại,
   // toast khi bấm Đăng nhập. Đổi stamp mỗi lượt sửa đăng nhập.
-  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-1950-login2';
+  var BUILD_STAMP = 'VN Reel 0.1.1 · build 20261217-2005-login3';
   function ensureBuildStamp() {
     if (!IS_MOBILE || !document.body) return;
     var el = document.getElementById('vn-reel-stamp');
@@ -49,25 +49,92 @@
         'pointer-events:none;white-space:nowrap;';
       document.body.appendChild(el);
     }
-    el.textContent = BUILD_STAMP + ' · ' + location.pathname;
+    el.textContent = BUILD_STAMP + ' · ' + location.pathname +
+      (loginState ? ' · login: ' + loginState : '');
   }
-  // Mở đăng nhập: ưu tiên cầu native vn-reel.invalid/login để Rust tự
-  // điều hướng WebView (không phụ thuộc JS trang Facebook); nếu sau
-  // 1,2 giây vẫn ở nguyên trang (cầu native không chạy) thì JS tự
-  // điều hướng thẳng LOGIN_URL làm dự phòng cuối.
+  // Mở đăng nhập (login3): cầu vn-reel.invalid/login chết lặng trên
+  // máy thật (toast hiện, pathname đứng /reel/) — nhiều khả năng
+  // window.navigate() từ thread phụ trong callback on_navigation
+  // không ăn trên Android WebView. Cơ chế mới khác hẳn, ba lớp:
+  // 1) Nút Đăng nhập của app là thẻ <a> THẬT href LOGIN_URL, KHÔNG
+  //    preventDefault — WebView điều hướng tự nhiên như bấm link.
+  // 2) Đồng thời gọi Tauri command open_login qua
+  //    window.__TAURI__.core.invoke (Rust điều hướng trên main
+  //    thread) nếu cầu IPC có mặt.
+  // 3) Nút đăng nhập của Facebook (bị intercept) và trường hợp invoke
+  //    vắng/lỗi: window.open(LOGIN_URL, '_self'), vẫn đứng yên thì
+  //    location.assign(LOGIN_URL).
+  // loginState hiện trên stamp để bố chụp lại là biết chết ở đâu:
+  // tap → invoke ok / invoke lỗi … / no-invoke → window.open …
   var loginNavAt = 0;
+  var loginState = '';
+  function setLoginState(state) {
+    loginState = state;
+    ensureBuildStamp();
+  }
+  function invokeOpenLogin() {
+    var core = window.__TAURI__ && window.__TAURI__.core;
+    if (!core || typeof core.invoke !== 'function') {
+      setLoginState('tap → no-invoke');
+      return null;
+    }
+    try {
+      var result = core.invoke('open_login');
+      if (result && typeof result.then === 'function') {
+        return result.then(function () {
+          setLoginState('tap → invoke ok');
+        }, function (err) {
+          setLoginState('tap → invoke lỗi ' +
+            String(err && err.message || err).slice(0, 60));
+          throw err;
+        });
+      }
+      setLoginState('tap → invoke ok');
+      return Promise.resolve();
+    } catch (err) {
+      setLoginState('tap → invoke lỗi ' +
+        String(err && err.message || err).slice(0, 60));
+      return Promise.reject(err);
+    }
+  }
+  // Nút <a> của app: chỉ ghi trạng thái + thử invoke, KHÔNG chặn
+  // điều hướng tự nhiên của thẻ a.
+  function onAppLoginTap() {
+    var now = Date.now();
+    if (now - loginNavAt < 1500) return;
+    loginNavAt = now;
+    setLoginState('tap');
+    if (window.__vnReelToast) window.__vnReelToast('Đang mở đăng nhập…');
+    var p = invokeOpenLogin();
+    if (p && p.catch) p.catch(function () { /* thẻ a vẫn tự đi */ });
+  }
+  // Nút đăng nhập của Facebook bị intercept (deep-link/JS chết):
+  // invoke trước, vắng/lỗi thì window.open _self, cuối cùng assign.
   function openLogin() {
     var now = Date.now();
     if (now - loginNavAt < 1500) return; // chống bấm đúp
     loginNavAt = now;
+    setLoginState('tap');
     if (window.__vnReelToast) window.__vnReelToast('Đang mở đăng nhập…');
     var fromPath = location.pathname;
-    location.href = 'https://vn-reel.invalid/login';
-    setTimeout(function () {
-      if (location.pathname === fromPath && !isAuthPath()) {
-        location.href = LOGIN_URL;
-      }
-    }, 1200);
+    function fallback() {
+      if (location.pathname !== fromPath || isAuthPath()) return;
+      setLoginState(loginState + ' → window.open');
+      var opened = null;
+      try { opened = window.open(LOGIN_URL, '_self'); } catch (e) { /* assign dưới */ }
+      setTimeout(function () {
+        if (location.pathname === fromPath && !isAuthPath()) {
+          setLoginState(loginState + ' → assign');
+          location.assign(LOGIN_URL);
+        }
+      }, 900);
+      return opened;
+    }
+    var p = invokeOpenLogin();
+    if (!p) { fallback(); return; }
+    p.then(function () {
+      setTimeout(fallback, 900);
+    }, function () { fallback(); });
   }
   // Mobile mặc định BẬT ẩn caption + nút tương tác cho sạch (bố dặn
   // 17/12): Rust gửi null khi chưa từng chọn, chỉ tắt khi đã lưu false.
@@ -506,15 +573,13 @@
       btn.setAttribute('aria-label', 'Đăng nhập Facebook');
       document.body.appendChild(btn);
     }
+    // Thẻ <a> THẬT: href thẳng trang login, target _self, KHÔNG
+    // preventDefault — WebView điều hướng tự nhiên. onclick chỉ ghi
+    // trạng thái + thử invoke song song, không chặn link.
     btn.href = LOGIN_URL;
-    // Gán onclick MỚI mỗi lượt ensure (không cờ bound một lần): nút bị
-    // Facebook gỡ/tạo lại hay handler cũ mất thì lượt tick sau gắn lại
-    // ngay, không còn cảnh nút hiện mà bấm chết lặng.
-    btn.onclick = function (e) {
-      e.preventDefault();
-      e.stopPropagation();
-      openLogin();
-    };
+    btn.target = '_self';
+    btn.rel = 'noopener';
+    btn.onclick = function () { onAppLoginTap(); };
     return btn;
   }
   // Intercept mọi nút đăng nhập của Facebook khi chưa ở trang auth:
