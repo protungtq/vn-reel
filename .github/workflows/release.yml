@@ -1,0 +1,53 @@
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Lấy version làm tag
+        id: version
+        shell: pwsh
+        run: |
+          $conf = Get-Content src-tauri/tauri.conf.json | ConvertFrom-Json
+          "tag=v$($conf.version)" >> $env:GITHUB_OUTPUT
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      - uses: dtolnay/rust-toolchain@stable
+
+      - name: Khôi phục icon nhị phân
+        run: python branding/restore-binaries.py
+
+      - name: Cài Tauri CLI
+        run: npm install
+
+      - name: Build Windows (NSIS setup + portable)
+        run: npx tauri build --bundles nsis
+
+      - name: Đóng gói asset
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item "src-tauri/target/release/bundle/nsis/*-setup.exe" dist/
+          Copy-Item "src-tauri/target/release/vn-reel.exe" "dist/VN-Reel-portable.exe"
+
+      - name: Tạo draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "${{ steps.version.outputs.tag }}"
+          gh release create $tag dist/* --draft --title "VN Reel $tag" --notes "VN Reel $tag — app chỉ để xem video Facebook Reels (Windows)." 2>$null
+          if ($LASTEXITCODE -ne 0) { gh release upload $tag dist/* --clobber }
